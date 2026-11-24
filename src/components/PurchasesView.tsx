@@ -109,6 +109,17 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
   const [sendingOrderEmailId, setSendingOrderEmailId] = useState<number | null>(null);
   const [isQueryingRuc, setIsQueryingRuc] = useState(false);
 
+  // Modal de confirmación estilizado (Aprobar / Rechazar / Revertir)
+  const [confirmModalData, setConfirmModalData] = useState<{
+    isOpen: boolean;
+    type: 'APROBAR' | 'RECHAZAR' | 'ANULAR';
+    compra: Compra | null;
+  }>({
+    isOpen: false,
+    type: 'APROBAR',
+    compra: null,
+  });
+
   useEffect(() => {
     setActiveTab(initialTab);
   }, [initialTab]);
@@ -787,32 +798,59 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
     printWindow.document.close();
   };
 
-  // --- APROBACIÓN GERENCIAL / ADMINISTRATIVA DE ORDEN ---
-  const handleAprobarPedido = async (compra: Compra) => {
-    if (
-      !confirm(
-        `¿Aprobar formalmente la orden de compra ${compra.codigoComprobante} para el proveedor ${compra.proveedorRazonSocial}?\n\nAl aprobarla, se autoriza formalmente la emisión al proveedor y su posterior recepción física en almacén.`
-      )
-    ) {
-      return;
-    }
-    setIsApprovingId(compra.id);
-    try {
-      const res = await purchaseService.aprobarCompra(compra.id);
-      if (res.success) {
-        onShowToast(
-          'Orden Aprobada',
-          res.message || `La orden ${compra.codigoComprobante} fue aprobada exitosamente.`,
-          'success'
-        );
-        if (onRefreshData) onRefreshData();
-      } else {
-        onShowToast('Error al Aprobar', res.message || 'No se pudo aprobar la orden.', 'error');
+  // --- GESTIÓN DE ACCIONES FORMALES (MODAL ELEGANTE DE CONFIRMACIÓN) ---
+  const handleOpenAprobarModal = (compra: Compra) => {
+    setConfirmModalData({
+      isOpen: true,
+      type: 'APROBAR',
+      compra,
+    });
+  };
+
+  const handleOpenRechazarModal = (compra: Compra) => {
+    setConfirmModalData({
+      isOpen: true,
+      type: 'RECHAZAR',
+      compra,
+    });
+  };
+
+  const handleOpenAnularModal = (compra: Compra) => {
+    setConfirmModalData({
+      isOpen: true,
+      type: 'ANULAR',
+      compra,
+    });
+  };
+
+  const handleExecuteConfirmAction = async () => {
+    if (!confirmModalData.compra) return;
+    const { type, compra } = confirmModalData;
+
+    if (type === 'APROBAR') {
+      setIsApprovingId(compra.id);
+      try {
+        const res = await purchaseService.aprobarCompra(compra.id);
+        if (res.success) {
+          onShowToast(
+            'Orden Aprobada',
+            res.message || `La orden ${compra.codigoComprobante} fue aprobada exitosamente.`,
+            'success'
+          );
+          setConfirmModalData({ isOpen: false, type: 'APROBAR', compra: null });
+          if (onRefreshData) onRefreshData();
+        } else {
+          onShowToast('Error al Aprobar', res.message || 'No se pudo aprobar la orden.', 'error');
+        }
+      } catch (err: any) {
+        onShowToast('Error', err?.message || 'Error interno al aprobar la orden.', 'error');
+      } finally {
+        setIsApprovingId(null);
       }
-    } catch (err: any) {
-      onShowToast('Error', err?.message || 'Error interno al aprobar la orden.', 'error');
-    } finally {
-      setIsApprovingId(null);
+    } else {
+      // RECHAZAR o ANULAR
+      onAnularCompra(compra.id);
+      setConfirmModalData({ isOpen: false, type: 'APROBAR', compra: null });
     }
   };
 
@@ -2095,8 +2133,8 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                                         <button
                                           type="button"
                                           disabled={isApprovingId === compra.id}
-                                          onClick={() => handleAprobarPedido(compra)}
-                                          className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1.5 text-[11px] font-bold text-white shadow-xs hover:bg-blue-700 transition disabled:opacity-50"
+                                          onClick={() => handleOpenAprobarModal(compra)}
+                                          className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1.5 text-[11px] font-bold text-white shadow-xs hover:bg-blue-700 transition disabled:opacity-50 cursor-pointer"
                                           title="Aprobar Solicitud y Emitir Orden Oficial al Proveedor"
                                         >
                                           <CheckCircle2 className="h-3.5 w-3.5" />
@@ -2104,16 +2142,8 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                                         </button>
                                         <button
                                           type="button"
-                                          onClick={() => {
-                                            if (
-                                              confirm(
-                                                `¿Rechazar y anular el requerimiento de compra ${compra.codigoComprobante}?`
-                                              )
-                                            ) {
-                                              onAnularCompra(compra.id);
-                                            }
-                                          }}
-                                          className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2 py-1.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100 transition"
+                                          onClick={() => handleOpenRechazarModal(compra)}
+                                          className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2 py-1.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100 transition cursor-pointer"
                                           title="Rechazar requerimiento"
                                         >
                                           <XCircle className="h-3.5 w-3.5" />
@@ -2133,7 +2163,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                                   <button
                                     type="button"
                                     onClick={() => handleOpenReceptionModal(compra)}
-                                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white shadow-xs hover:bg-emerald-700 transition"
+                                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white shadow-xs hover:bg-emerald-700 transition cursor-pointer"
                                     title="Confirmar llegada física con Guía/Factura e ingresar series a stock"
                                   >
                                     <Truck className="h-3.5 w-3.5" />
@@ -2146,7 +2176,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                                     setSelectedCompraDetail(compra);
                                     setIsDetailModalOpen(true);
                                   }}
-                                  className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-[#EFF4FF] hover:text-[#00346F]"
+                                  className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-[#EFF4FF] hover:text-[#00346F] cursor-pointer"
                                   title="Ver detalle / Imprimir documento oficial"
                                 >
                                   <Eye className="h-4 w-4" />
@@ -2154,16 +2184,8 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
 
                                 {isRecepcionado && !readOnly && isGlobalAdmin && (
                                   <button
-                                    onClick={() => {
-                                      if (
-                                        confirm(
-                                          `¿Estás seguro de anular la recepción ${compra.codigoComprobante}? Se revertirá el stock ingresado a ${compra.sucursalDestino}.`
-                                        )
-                                      ) {
-                                        onAnularCompra(compra.id);
-                                      }
-                                    }}
-                                    className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-rose-50 hover:text-rose-600"
+                                    onClick={() => handleOpenAnularModal(compra)}
+                                    className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
                                     title="Revertir recepción y descontar stock"
                                   >
                                     <RotateCcw className="h-4 w-4" />
@@ -2970,6 +2992,160 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
       </div>
     </div>
   )}
+
+      {/* --- MODAL ELEGANTE DE CONFIRMACIÓN (APROBAR / RECHAZAR / REVERTIR) --- */}
+      {confirmModalData.isOpen && confirmModalData.compra && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs animate-in fade-in">
+          <div className="w-full max-w-lg overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+            {/* Header con gradiente según acción */}
+            <div
+              className={`p-5 text-white flex items-center justify-between ${
+                confirmModalData.type === 'APROBAR'
+                  ? 'bg-gradient-to-r from-blue-700 to-indigo-700'
+                  : confirmModalData.type === 'RECHAZAR'
+                  ? 'bg-gradient-to-r from-rose-600 to-red-700'
+                  : 'bg-gradient-to-r from-amber-600 to-rose-700'
+              }`}
+            >
+              <div className="flex items-center gap-3">
+                <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-white/20">
+                  {confirmModalData.type === 'APROBAR' ? (
+                    <CheckCircle2 className="h-6 w-6 text-white" />
+                  ) : confirmModalData.type === 'RECHAZAR' ? (
+                    <XCircle className="h-6 w-6 text-white" />
+                  ) : (
+                    <RotateCcw className="h-6 w-6 text-white" />
+                  )}
+                </div>
+                <div>
+                  <span className="text-[10px] font-black uppercase tracking-wider text-white/80">
+                    {confirmModalData.type === 'APROBAR'
+                      ? 'Validación Gerencial & Emisión'
+                      : confirmModalData.type === 'RECHAZAR'
+                      ? 'Control de Requerimientos'
+                      : 'Auditoría de Almacén'}
+                  </span>
+                  <h3 className="text-base font-black">
+                    {confirmModalData.type === 'APROBAR'
+                      ? 'Aprobar Orden de Compra'
+                      : confirmModalData.type === 'RECHAZAR'
+                      ? 'Rechazar Solicitud de Compra'
+                      : 'Revertir Recepción de Mercadería'}
+                  </h3>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfirmModalData({ isOpen: false, type: 'APROBAR', compra: null })}
+                className="rounded-lg p-1 text-white/80 hover:bg-white/10 hover:text-white cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {/* Contenido / Resumen de la Orden */}
+            <div className="p-6 space-y-4 text-xs">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-sm font-black text-[#00346F]">
+                    {confirmModalData.compra.codigoComprobante}
+                  </span>
+                  <span className="rounded-full bg-blue-100 px-2.5 py-0.5 text-[10px] font-bold text-[#00346F]">
+                    {confirmModalData.compra.sucursalDestino}
+                  </span>
+                </div>
+                <div className="border-t border-slate-200 pt-2 space-y-1 text-slate-600">
+                  <p>
+                    <strong className="text-slate-800">Proveedor:</strong>{' '}
+                    {confirmModalData.compra.proveedorRazonSocial} (RUC: {confirmModalData.compra.proveedorRuc})
+                  </p>
+                  <p>
+                    <strong className="text-slate-800">Solicitado por:</strong>{' '}
+                    {confirmModalData.compra.compradorNombre} • {confirmModalData.compra.fecha}
+                  </p>
+                  <p>
+                    <strong className="text-slate-800">Contenido:</strong>{' '}
+                    {confirmModalData.compra.items.length} producto(s) (
+                    {confirmModalData.compra.items.reduce((s, it) => s + it.cantidad, 0)} unidades)
+                  </p>
+                  <p className="text-sm font-black text-slate-900 pt-1">
+                    Total Pactado: S/ {confirmModalData.compra.total.toFixed(2)}
+                  </p>
+                </div>
+              </div>
+
+              {/* Mensaje descriptivo */}
+              <div
+                className={`rounded-xl p-3.5 border ${
+                  confirmModalData.type === 'APROBAR'
+                    ? 'bg-blue-50 border-blue-200 text-blue-900'
+                    : confirmModalData.type === 'RECHAZAR'
+                    ? 'bg-rose-50 border-rose-200 text-rose-900'
+                    : 'bg-amber-50 border-amber-200 text-amber-900'
+                }`}
+              >
+                {confirmModalData.type === 'APROBAR' ? (
+                  <p className="leading-relaxed">
+                    Al aprobar esta orden, se formaliza la <strong>autorización financiera y gerencial</strong>. Quedará emitida oficialmente al proveedor y habilitada para su <strong>recepción física en almacén</strong> con Guía de Remisión o Factura.
+                  </p>
+                ) : confirmModalData.type === 'RECHAZAR' ? (
+                  <p className="leading-relaxed">
+                    Esta solicitud será <strong>rechazada y cancelada</strong>. No se emitirá al proveedor ni afectará el inventario físico de la empresa.
+                  </p>
+                ) : (
+                  <p className="leading-relaxed">
+                    <strong>Atención:</strong> Esta acción anulará la recepción y <strong>descontará las unidades ingresadas</strong> del inventario de la sede.
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {/* Footer con botones estilizados */}
+            <div className="flex items-center justify-end gap-2.5 border-t border-slate-100 bg-slate-50 px-6 py-4">
+              <button
+                type="button"
+                disabled={isApprovingId !== null}
+                onClick={() => setConfirmModalData({ isOpen: false, type: 'APROBAR', compra: null })}
+                className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={isApprovingId !== null}
+                onClick={handleExecuteConfirmAction}
+                className={`flex items-center gap-1.5 rounded-xl px-5 py-2.5 text-xs font-black text-white shadow-md transition disabled:opacity-50 cursor-pointer ${
+                  confirmModalData.type === 'APROBAR'
+                    ? 'bg-blue-600 hover:bg-blue-700'
+                    : 'bg-rose-600 hover:bg-rose-700'
+                }`}
+              >
+                {isApprovingId !== null ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Procesando...
+                  </>
+                ) : confirmModalData.type === 'APROBAR' ? (
+                  <>
+                    <CheckCircle2 className="h-4 w-4" />
+                    Confirmar y Aprobar Orden
+                  </>
+                ) : confirmModalData.type === 'RECHAZAR' ? (
+                  <>
+                    <XCircle className="h-4 w-4" />
+                    Confirmar Rechazo
+                  </>
+                ) : (
+                  <>
+                    <RotateCcw className="h-4 w-4" />
+                    Confirmar Reversión
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
