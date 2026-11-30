@@ -246,6 +246,13 @@ export async function createUser(req: AuthenticatedRequest, res: Response): Prom
     }
 
     const rol = rolRows[0];
+    if (rol.codigo === 'SUPERADMIN') {
+      res.status(403).json({
+        success: false,
+        message: 'Por seguridad del sistema, no se permite crear cuentas adicionales con el rol Super Administrador.',
+      });
+      return;
+    }
     const modulosPredeterminados = parseModulos(rol.modulos_predeterminados);
 
     // Hashear contraseña

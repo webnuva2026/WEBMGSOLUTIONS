@@ -1402,7 +1402,13 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                         }`}
                     >
                       {roles
-                        .filter((r) => r.estado !== 'INACTIVO' || r.codigo === userForm.rol)
+                        .filter((r) => {
+                          // Nunca permitir elegir SUPERADMIN al crear usuario ni al editar usuarios normales
+                          if (r.codigo === 'SUPERADMIN' && editingUser?.rol !== 'SUPERADMIN') {
+                            return false;
+                          }
+                          return r.estado !== 'INACTIVO' || r.codigo === userForm.rol;
+                        })
                         .map((r) => (
                           <option key={r.id} value={r.codigo}>
                             {r.nombre} {r.estado === 'INACTIVO' ? '(Inactivo)' : ''}
