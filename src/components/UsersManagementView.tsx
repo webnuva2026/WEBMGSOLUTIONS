@@ -306,7 +306,10 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
   // Open New User Modal
   const handleOpenNewUser = () => {
     setEditingUser(null);
-    const defaultRol = roles.find(r => r.codigo === 'SECRETARIA') || roles[0];
+    const defaultRol =
+      roles.find((r) => r.codigo === 'SECRETARIA' && r.estado !== 'INACTIVO') ||
+      roles.find((r) => r.codigo !== 'SUPERADMIN' && r.estado !== 'INACTIVO') ||
+      roles[0];
     const defaultSucursal = sucursalesList.find(s => s.esPrincipal) || sucursalesList[0];
     const usernameAuto = generarUsernameMG();
     setUserForm({
@@ -1125,9 +1128,8 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
               return (
                 <div
                   key={r.id}
-                  className={`bg-white rounded-xl border border-slate-200 p-5 shadow-xs hover:shadow-md transition-shadow flex flex-col justify-between ${
-                    r.estado === 'INACTIVO' ? 'opacity-70' : ''
-                  }`}
+                  className={`bg-white rounded-xl border border-slate-200 p-5 shadow-xs hover:shadow-md transition-shadow flex flex-col justify-between ${r.estado === 'INACTIVO' ? 'opacity-70' : ''
+                    }`}
                 >
                   <div>
                     {/* Header Card */}
@@ -1206,11 +1208,10 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                       <button
                         type="button"
                         onClick={() => handleToggleRoleStatus(r)}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer transition-colors ${
-                          r.estado !== 'INACTIVO'
-                            ? 'bg-[#DCFCE7] text-[#166534] hover:bg-emerald-200'
-                            : 'bg-[#FEE2E2] text-[#991B1B] hover:bg-rose-200'
-                        }`}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer transition-colors ${r.estado !== 'INACTIVO'
+                          ? 'bg-[#DCFCE7] text-[#166534] hover:bg-emerald-200'
+                          : 'bg-[#FEE2E2] text-[#991B1B] hover:bg-rose-200'
+                          }`}
                         title={r.estado !== 'INACTIVO' ? 'Desactivar Rol' : 'Activar Rol'}
                       >
                         {r.estado !== 'INACTIVO' ? (
@@ -1450,51 +1451,53 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                   </div>
                 </div>
 
-                {/* Vigencia Laboral / Contrato */}
-                {userForm.rol !== 'SUPERADMIN' && (
-                  <div className="pt-3 border-t border-slate-100">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-1.5">
-                      <label className="font-semibold text-slate-700 flex items-center gap-1.5">
-                        <Calendar className="w-3.5 h-3.5 text-[#00346F]" />
-                        <span>Fecha de Vigencia / Fin de Contrato</span>
-                        <span className="text-[10px] font-normal text-slate-400">(Vacío = Indefinido)</span>
-                      </label>
-                      <div className="flex flex-wrap items-center gap-1">
-                        {[
-                          { label: '+1 mes', months: 1 },
-                          { label: '+3 meses', months: 3 },
-                          { label: '+6 meses', months: 6 },
-                          { label: '+1 año', months: 12 },
-                        ].map((opt) => (
-                          <button
-                            key={opt.months}
-                            type="button"
-                            onClick={() => setUserForm({ ...userForm, fechaVigencia: addMonthsFromToday(opt.months) })}
-                            className="px-2 py-0.5 rounded-md bg-blue-50 hover:bg-blue-100 text-[#00346F] text-[10px] font-bold border border-blue-200 cursor-pointer transition-colors"
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
+                {/* Vigencia Laboral / Contrato (Siempre visible) */}
+                <div className="pt-3 border-t border-slate-100">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-1.5">
+                    <label className="font-semibold text-slate-700 flex items-center gap-1.5">
+                      <Calendar className="w-3.5 h-3.5 text-[#00346F]" />
+                      <span>Fecha de Vigencia / Fin de Contrato</span>
+                      <span className="text-[10px] font-normal text-slate-400">(Vacío = Indefinido)</span>
+                    </label>
+                    <div className="flex flex-wrap items-center gap-1">
+                      {[
+                        { label: '+1 mes', months: 1 },
+                        { label: '+3 meses', months: 3 },
+                        { label: '+6 meses', months: 6 },
+                        { label: '+1 año', months: 12 },
+                      ].map((opt) => (
                         <button
+                          key={opt.months}
                           type="button"
-                          onClick={() => setUserForm({ ...userForm, fechaVigencia: '' })}
-                          className="px-2 py-0.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-600 text-[10px] font-bold cursor-pointer transition-colors"
+                          disabled={userForm.rol === 'SUPERADMIN'}
+                          onClick={() => setUserForm({ ...userForm, fechaVigencia: addMonthsFromToday(opt.months) })}
+                          className="px-2 py-0.5 rounded-md bg-blue-50 hover:bg-blue-100 text-[#00346F] text-[10px] font-bold border border-blue-200 cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                         >
-                          Indefinido
+                          {opt.label}
                         </button>
-                      </div>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => setUserForm({ ...userForm, fechaVigencia: '' })}
+                        className="px-2 py-0.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-600 text-[10px] font-bold cursor-pointer transition-colors"
+                      >
+                        Indefinido
+                      </button>
                     </div>
-                    <input
-                      type="date"
-                      value={userForm.fechaVigencia}
-                      onChange={(e) => setUserForm({ ...userForm, fechaVigencia: e.target.value })}
-                      className="w-full sm:w-64 p-2 bg-white border border-slate-300 rounded-lg font-semibold text-slate-800 focus:outline-none focus:border-[#00346F]"
-                    />
-                    <p className="text-[10px] text-slate-500 mt-1">
-                      Al cumplirse esta fecha, la cuenta se bloqueará automáticamente y el usuario deberá solicitar renovación al Administrador.
-                    </p>
                   </div>
-                )}
+                  <input
+                    type="date"
+                    disabled={userForm.rol === 'SUPERADMIN'}
+                    value={userForm.rol === 'SUPERADMIN' ? '' : userForm.fechaVigencia}
+                    onChange={(e) => setUserForm({ ...userForm, fechaVigencia: e.target.value })}
+                    className="w-full sm:w-64 p-2 bg-white border border-slate-300 rounded-lg font-semibold text-slate-800 focus:outline-none focus:border-[#00346F] disabled:bg-slate-100 disabled:text-slate-400"
+                  />
+                  <p className="text-[10px] text-slate-500 mt-1">
+                    {userForm.rol === 'SUPERADMIN'
+                      ? 'El rol Super Administrador tiene vigencia indefinida por seguridad. Seleccione otro rol para asignar una fecha de fin de contrato.'
+                      : 'Al cumplirse esta fecha, la cuenta se bloqueará automáticamente y el usuario deberá solicitar renovación al Administrador.'}
+                  </p>
+                </div>
               </div>
 
               {/* Module Permissions (Solo Lectura - Heredados del Rol) */}

@@ -8035,14 +8035,25 @@ async function recepcionarCompra(req, res) {
        WHERE dc.compra_id = ?`,
       [compraId]
     );
+    const blockedSeries = /* @__PURE__ */ new Set(["123456", "1234567", "12345678", "012345", "SINSERIE", "NOAPLICA", "TEST123", "PRUEBA1", "SERIE123"]);
     for (const it of items) {
-      const providedSeries = Array.isArray(seriesPorProducto[it.productoId]) ? seriesPorProducto[it.productoId].map((s) => String(s).trim()).filter(Boolean) : [];
+      const providedSeries = Array.isArray(seriesPorProducto[it.productoId]) ? seriesPorProducto[it.productoId].map((s) => String(s).trim().toUpperCase()).filter(Boolean) : [];
       if (providedSeries.length < Number(it.cantidad)) {
         res.status(400).json({
           success: false,
           message: `Integridad de Almac\xE9n: El producto "${it.nombre}" requiere registrar ${it.cantidad} n\xFAmero(s) de serie f\xEDsicos para poder ingresar al almac\xE9n (registrados: ${providedSeries.length}).`
         });
         return;
+      }
+      for (const sn of providedSeries) {
+        const alnum = sn.replace(/-/g, "");
+        if (sn.length < 6 || sn.length > 40 || !/^[A-Z0-9-]+$/.test(sn) || alnum.length < 6 || !/\d/.test(alnum) || /^([A-Z0-9])\1+$/.test(alnum) || blockedSeries.has(alnum)) {
+          res.status(400).json({
+            success: false,
+            message: `N\xFAmero de serie inv\xE1lido "${sn}" para "${it.nombre}". Debe tener m\xEDnimo 6 caracteres alfanum\xE9ricos reales con al menos un d\xEDgito.`
+          });
+          return;
+        }
       }
     }
     await connection.beginTransaction();

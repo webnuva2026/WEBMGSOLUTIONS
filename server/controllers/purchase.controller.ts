@@ -713,10 +713,11 @@ export async function recepcionarCompra(req: AuthenticatedRequest, res: Response
       [compraId]
     );
 
-    // Validar series requeridas antes de alterar el stock (obligatorio para todo producto al recepcionar en almacén)
+    // Validar series requeridas y formato estricto antes de alterar el stock
+    const blockedSeries = new Set(['123456', '1234567', '12345678', '012345', 'SINSERIE', 'NOAPLICA', 'TEST123', 'PRUEBA1', 'SERIE123']);
     for (const it of items) {
       const providedSeries: string[] = Array.isArray(seriesPorProducto[it.productoId])
-        ? seriesPorProducto[it.productoId].map((s: string) => String(s).trim()).filter(Boolean)
+        ? seriesPorProducto[it.productoId].map((s: string) => String(s).trim().toUpperCase()).filter(Boolean)
         : [];
       if (providedSeries.length < Number(it.cantidad)) {
         res.status(400).json({
@@ -724,6 +725,24 @@ export async function recepcionarCompra(req: AuthenticatedRequest, res: Response
           message: `Integridad de Almacén: El producto "${it.nombre}" requiere registrar ${it.cantidad} número(s) de serie físicos para poder ingresar al almacén (registrados: ${providedSeries.length}).`,
         });
         return;
+      }
+      for (const sn of providedSeries) {
+        const alnum = sn.replace(/-/g, '');
+        if (
+          sn.length < 6 ||
+          sn.length > 40 ||
+          !/^[A-Z0-9-]+$/.test(sn) ||
+          alnum.length < 6 ||
+          !/\d/.test(alnum) ||
+          /^([A-Z0-9])\1+$/.test(alnum) ||
+          blockedSeries.has(alnum)
+        ) {
+          res.status(400).json({
+            success: false,
+            message: `Número de serie inválido "${sn}" para "${it.nombre}". Debe tener mínimo 6 caracteres alfanuméricos reales con al menos un dígito.`,
+          });
+          return;
+        }
       }
     }
 

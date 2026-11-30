@@ -49,9 +49,32 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
   const [obsVerificacion, setObsVerificacion] = useState('');
   const [seriesMap, setSeriesMap] = useState<Record<number, string[]>>({});
   const [singleSerieInput, setSingleSerieInput] = useState<Record<number, string>>({});
+  const [serieErrorMap, setSerieErrorMap] = useState<Record<number, string>>({});
   const [preciosVentaMap, setPreciosVentaMap] = useState<Record<number, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [confirmReject, setConfirmReject] = useState(false);
+
+  const validateSerialNumber = (raw: string): { valid: boolean; reason?: string } => {
+    const clean = raw.trim().toUpperCase();
+    if (clean.length < 6 || clean.length > 40) {
+      return { valid: false, reason: 'El N° de serie debe tener mínimo 6 caracteres (ej: M9N0KD12F304828 o SN-482910).' };
+    }
+    if (!/^[A-Z0-9-]+$/.test(clean)) {
+      return { valid: false, reason: 'Solo se permiten letras, números y guiones (-), sin espacios ni símbolos.' };
+    }
+    const alnumOnly = clean.replace(/-/g, '');
+    if (alnumOnly.length < 6 || !/\d/.test(alnumOnly)) {
+      return { valid: false, reason: 'Debe ser un código alfanumérico real con al menos un dígito numérico.' };
+    }
+    if (/^([A-Z0-9])\1+$/.test(alnumOnly)) {
+      return { valid: false, reason: 'No se permiten series con caracteres repetidos (ej: 000000 o 111111).' };
+    }
+    const blocked = new Set(['123456', '1234567', '12345678', '012345', 'SINSERIE', 'NOAPLICA', 'TEST123', 'PRUEBA1', 'SERIE123']);
+    if (blocked.has(alnumOnly)) {
+      return { valid: false, reason: 'Ingrese el número de serie físico real del equipo, no un valor genérico.' };
+    }
+    return { valid: true };
+  };
 
   // Modal de vista rápida de orden
   const [detailCompra, setDetailCompra] = useState<Compra | null>(null);
@@ -121,8 +144,8 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
     setComprobanteVerificado(false);
     setConfirmReject(false);
     setTipoDocLlegada('GUIA_REMISION');
-    setNumeroDocLlegada(`GR01-${String(compra.id).slice(-5).padStart(6, '0')}`);
-    setObsVerificacion('Pedido verificado físicamente contra Orden de Compra. Conforme para ingreso a stock.');
+    setNumeroDocLlegada('');
+    setObsVerificacion('');
 
     const initSeries: Record<number, string[]> = {};
     const initInput: Record<number, string> = {};
@@ -135,6 +158,7 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
     });
     setSeriesMap(initSeries);
     setSingleSerieInput(initInput);
+    setSerieErrorMap({});
     setPreciosVentaMap(initPrecios);
   };
 
@@ -148,10 +172,25 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
       .map((t) => t.trim().toUpperCase())
       .filter(Boolean);
 
+    const validTokens: string[] = [];
+    for (const t of tokens) {
+      const check = validateSerialNumber(t);
+      if (!check.valid) {
+        setSerieErrorMap((prev) => ({
+          ...prev,
+          [productoId]: `Serie inválida "${t}": ${check.reason}`,
+        }));
+        onShowToast('Número de serie inválido', `"${t}": ${check.reason}`, 'warning');
+        return;
+      }
+      validTokens.push(t);
+    }
+
+    setSerieErrorMap((prev) => ({ ...prev, [productoId]: '' }));
     setSeriesMap((prev) => {
       const current = prev[productoId] || [];
       const next = [...current];
-      for (const t of tokens) {
+      for (const t of validTokens) {
         if (next.length >= maxCant) break;
         if (!next.includes(t)) {
           next.push(t);
@@ -182,8 +221,13 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
       return;
     }
 
-    if (!numeroDocLlegada.trim()) {
-      onShowToast('Falta documento', 'Ingresa el N° de Guía de Remisión o Factura física.', 'warning');
+    const cleanDocNum = numeroDocLlegada.trim().toUpperCase();
+    if (!cleanDocNum || !/^[A-Z0-9]{2,6}-[0-9]{3,10}$/.test(cleanDocNum)) {
+      onShowToast(
+        'Documento inválido',
+        'Ingresa un N° de Guía o Factura real con formato SERIE-CORRELATIVO (ej: T001-000123, GR01-000492 o F001-002849).',
+        'warning'
+      );
       return;
     }
 
@@ -196,6 +240,13 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
           'warning'
         );
         return;
+      }
+      for (const sn of list) {
+        const check = validateSerialNumber(sn);
+        if (!check.valid) {
+          onShowToast('Serie inválida', `La serie "${sn}" de "${it.nombre}" no es válida: ${check.reason}`, 'warning');
+          return;
+        }
       }
     }
 
@@ -540,15 +591,7 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
                   <label className="block font-bold text-slate-700 mb-1">Documento de Llegada *</label>
                   <select
                     value={tipoDocLlegada}
-                    onChange={(e) => {
-                      const val = e.target.value as 'GUIA_REMISION' | 'FACTURA';
-                      setTipoDocLlegada(val);
-                      if (val === 'GUIA_REMISION' && !numeroDocLlegada.startsWith('GR')) {
-                        setNumeroDocLlegada(`GR01-${String(verifyingCompra.id).slice(-5).padStart(6, '0')}`);
-                      } else if (val === 'FACTURA' && !numeroDocLlegada.startsWith('F')) {
-                        setNumeroDocLlegada(`F001-${String(verifyingCompra.id).slice(-5).padStart(6, '0')}`);
-                      }
-                    }}
+                    onChange={(e) => setTipoDocLlegada(e.target.value as 'GUIA_REMISION' | 'FACTURA')}
                     className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800 focus:border-emerald-600 outline-none"
                   >
                     <option value="GUIA_REMISION">📄 Guía de Remisión</option>
@@ -562,7 +605,7 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
                     required
                     value={numeroDocLlegada}
                     onChange={(e) => setNumeroDocLlegada(e.target.value.toUpperCase())}
-                    placeholder="Ej. GR01-000492"
+                    placeholder={tipoDocLlegada === 'GUIA_REMISION' ? 'Ej. T001-000492' : 'Ej. F001-002849'}
                     className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono font-bold uppercase text-slate-800 focus:border-emerald-600 outline-none"
                   />
                 </div>
@@ -621,33 +664,43 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
 
                       {/* Ingreso rápido de series */}
                       {!complete && (
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="text"
-                            value={singleSerieInput[it.productoId] || ''}
-                            onChange={(e) =>
-                              setSingleSerieInput((prev) => ({
-                                ...prev,
-                                [it.productoId]: e.target.value,
-                              }))
-                            }
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
-                                e.preventDefault();
-                                handleAddSerie(it.productoId, it.cantidad);
-                              }
-                            }}
-                            placeholder="Escanea o escribe el N° de serie y presiona Enter..."
-                            className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs uppercase outline-none focus:border-emerald-600"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => handleAddSerie(it.productoId, it.cantidad)}
-                            className="inline-flex items-center gap-1 rounded-lg bg-[#00346F] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#004A99] cursor-pointer"
-                          >
-                            <Plus className="h-3.5 w-3.5" />
-                            Agregar
-                          </button>
+                        <div className="space-y-1.5">
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="text"
+                              value={singleSerieInput[it.productoId] || ''}
+                              onChange={(e) => {
+                                setSingleSerieInput((prev) => ({
+                                  ...prev,
+                                  [it.productoId]: e.target.value,
+                                }));
+                                if (serieErrorMap[it.productoId]) {
+                                  setSerieErrorMap((prev) => ({ ...prev, [it.productoId]: '' }));
+                                }
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleAddSerie(it.productoId, it.cantidad);
+                                }
+                              }}
+                              placeholder="N° de serie real (mín. 6 caracteres, ej: M9N0KD12F304828)..."
+                              className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs uppercase outline-none focus:border-emerald-600"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleAddSerie(it.productoId, it.cantidad)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-[#00346F] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#004A99] cursor-pointer"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                              Agregar
+                            </button>
+                          </div>
+                          {serieErrorMap[it.productoId] && (
+                            <p className="text-[11px] font-bold text-rose-600">
+                              {serieErrorMap[it.productoId]}
+                            </p>
+                          )}
                         </div>
                       )}
 
@@ -804,3 +857,4 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
     </div>
   );
 };
+
