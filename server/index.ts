@@ -12,7 +12,7 @@ import helmet from 'helmet';
 import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs';
-import { testDbConnection } from './config/db';
+import { testDbConnection, pool } from './config/db';
 import authRoutes from './routes/auth.routes';
 import userRoutes from './routes/user.routes';
 import clientRoutes from './routes/client.routes';
@@ -158,6 +158,26 @@ app.use((err: Error, _req: express.Request, res: express.Response, _next: expres
   res.status(500).json({ success: false, message: 'Error interno del servidor.' });
 });
 
+async function ensureUserVigenciaColumns() {
+  try {
+    const columnsToEnsure: Array<{ name: string; ddl: string }> = [
+      { name: 'fecha_vigencia', ddl: 'ADD COLUMN fecha_vigencia DATE NULL' },
+      { name: 'solicitud_renovacion', ddl: 'ADD COLUMN solicitud_renovacion TINYINT(1) NOT NULL DEFAULT 0' },
+      { name: 'fecha_solicitud_renovacion', ddl: 'ADD COLUMN fecha_solicitud_renovacion DATETIME NULL' },
+      { name: 'motivo_renovacion', ddl: 'ADD COLUMN motivo_renovacion VARCHAR(255) NULL' },
+    ];
+    for (const col of columnsToEnsure) {
+      const [rows]: any = await pool.query('SHOW COLUMNS FROM usuarios LIKE ?', [col.name]);
+      if (!Array.isArray(rows) || rows.length === 0) {
+        await pool.query(`ALTER TABLE usuarios ${col.ddl}`);
+        console.log(`✅ Columna '${col.name}' agregada automáticamente a tabla usuarios.`);
+      }
+    }
+  } catch (err) {
+    console.warn('⚠️ No se pudieron verificar/crear columnas de vigencia en usuarios:', err);
+  }
+}
+
 // ─── INICIAR SERVIDOR ───
 async function startServer() {
   const dbOk = await testDbConnection();
@@ -169,6 +189,7 @@ async function startServer() {
       process.env.DB_NAME || 'mg_solutions_db'
     );
   } else {
+    await ensureUserVigenciaColumns();
     await seedSuperAdmin();
     await normalizeRolesModules();
     await seedPrintersCatalog();

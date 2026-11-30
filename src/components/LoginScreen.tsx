@@ -37,10 +37,21 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const [loading, setLoading] = useState(false);
   const [isRecoveryOpen, setIsRecoveryOpen] = useState(false);
 
+  // Estado cuando la vigencia del usuario expiró
+  const [expiredInfo, setExpiredInfo] = useState<{
+    email: string;
+    nombreCompleto?: string;
+    fechaVigencia?: string;
+    solicitudEnviada: boolean;
+  } | null>(null);
+  const [renewalNote, setRenewalNote] = useState('');
+  const [sendingRenewal, setSendingRenewal] = useState(false);
+
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    setExpiredInfo(null);
 
     const cleanEmail = email.trim().toLowerCase();
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -55,6 +66,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       const res = await authService.login(cleanEmail, password);
       if (res.success && res.user) {
         onLoginSuccess(res.user as Usuario);
+      } else if (res.code === 'VIGENCIA_EXPIRADA') {
+        setExpiredInfo({
+          email: res.email || cleanEmail,
+          nombreCompleto: res.nombreCompleto,
+          fechaVigencia: res.fechaVigencia,
+          solicitudEnviada: Boolean(res.solicitudRenovacion),
+        });
       } else {
         setErrorMsg(res.message || 'Correo o contraseña incorrectos. Verifique sus credenciales.');
       }
@@ -62,6 +80,22 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       setErrorMsg('Error de conexión con el servidor. Verifique que el backend esté activo.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleRequestRenewal = async () => {
+    if (!expiredInfo) return;
+    setSendingRenewal(true);
+    try {
+      const res = await authService.solicitarRenovacion(expiredInfo.email, renewalNote);
+      if (res.success) {
+        setExpiredInfo((prev) => (prev ? { ...prev, solicitudEnviada: true } : null));
+        setRenewalNote('');
+      } else {
+        setErrorMsg(res.message || 'No se pudo enviar la solicitud de renovación.');
+      }
+    } finally {
+      setSendingRenewal(false);
     }
   };
 
@@ -134,6 +168,59 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 Ingresa con tu cuenta de trabajador autorizada para acceder al sistema.
               </p>
             </div>
+
+            {expiredInfo && (
+              <div className="mb-6 p-4 rounded-2xl bg-amber-50 border-2 border-amber-300 text-amber-950 text-sm space-y-3 animate-in fade-in">
+                <div className="flex items-start gap-3">
+                  <ShieldAlert className="w-6 h-6 text-amber-600 shrink-0 mt-0.5" />
+                  <div>
+                    <span className="font-black text-amber-900 block">
+                      Usuario con Vigencia Finalizada
+                    </span>
+                    <p className="text-xs text-amber-800 mt-0.5 leading-relaxed">
+                      {expiredInfo.nombreCompleto ? `${expiredInfo.nombreCompleto}, tu ` : 'Tu '}
+                      vigencia laboral / contrato finalizó
+                      {expiredInfo.fechaVigencia ? ` el ${expiredInfo.fechaVigencia.split('-').reverse().join('/')}` : ''}.
+                      Tu cuenta ha sido bloqueada automáticamente hasta que el Administrador autorice una renovación.
+                    </p>
+                  </div>
+                </div>
+
+                {expiredInfo.solicitudEnviada ? (
+                  <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 flex items-center gap-2.5 text-emerald-800 text-xs font-bold">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>
+                      Solicitud de renovación enviada al Administrador. Espera su aprobación para volver a ingresar.
+                    </span>
+                  </div>
+                ) : (
+                  <div className="space-y-2 pt-1">
+                    <input
+                      type="text"
+                      value={renewalNote}
+                      onChange={(e) => setRenewalNote(e.target.value)}
+                      placeholder="Mensaje opcional para el Administrador (ej: Solicito renovación de contrato)..."
+                      className="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:border-amber-600"
+                    />
+                    <button
+                      type="button"
+                      disabled={sendingRenewal}
+                      onClick={handleRequestRenewal}
+                      className="w-full py-2.5 px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-black shadow-sm transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                    >
+                      {sendingRenewal ? (
+                        <>
+                          <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                          <span>Enviando solicitud...</span>
+                        </>
+                      ) : (
+                        <span>Solicitar Renovación al Administrador</span>
+                      )}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
 
             {errorMsg && (
               <div className="mb-6 p-4 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm flex items-start gap-3 animate-in fade-in">

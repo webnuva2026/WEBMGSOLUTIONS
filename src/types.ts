@@ -82,6 +82,11 @@ export interface Usuario {
   requiereCambioPassword?: boolean;
   sucursalId?: number | null;
   sucursalNombre?: string | null;
+  fechaVigencia?: string | null;
+  vigenciaExpirada?: boolean;
+  solicitudRenovacion?: boolean;
+  fechaSolicitudRenovacion?: string | null;
+  motivoRenovacion?: string | null;
 }
 
 export type TipoEquipo = 'LAPTOP' | 'PC_ESCRITORIO' | 'IMPRESORA' | 'MONITOR' | 'COMPONENTE' | 'SERVIDOR' | 'OTRO' | (string & {});

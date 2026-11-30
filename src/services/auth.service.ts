@@ -5,6 +5,11 @@ const API_BASE_URL = '/api';
 export interface LoginResponse {
   success: boolean;
   message?: string;
+  code?: string;
+  fechaVigencia?: string;
+  solicitudRenovacion?: boolean;
+  email?: string;
+  nombreCompleto?: string;
   token?: string;
   user?: Usuario & {
     rolNombre?: string;
@@ -198,6 +203,24 @@ export const authService = {
     } catch (error) {
       console.error('Error en restablecerPassword:', error);
       return { success: false, message: 'Error conectando con el servidor para restablecer contraseña.' };
+    }
+  },
+
+  async solicitarRenovacion(email: string, motivo?: string): Promise<{ success: boolean; message: string }> {
+    try {
+      const response = await fetch(`${API_BASE_URL}/auth/solicitar-renovacion`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ email: email.trim().toLowerCase(), motivo: motivo?.trim() || '' }),
+      });
+      const data = await response.json().catch(() => null);
+      if (data) return data;
+      return { success: false, message: `Error del servidor (${response.status}).` };
+    } catch (error) {
+      console.error('Error en solicitarRenovacion:', error);
+      return { success: false, message: 'Error conectando con el servidor para solicitar renovación.' };
     }
   },
 };

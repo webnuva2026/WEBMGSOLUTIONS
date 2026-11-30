@@ -1386,6 +1386,7 @@ async function login(req, res) {
               u.telefono_cifrado, COALESCE(td.codigo, 'DNI') AS tipo_documento, u.numero_documento_cifrado,
               e.nombre AS estado, u.avatar_url, u.sucursal_id,
               u.requiere_cambio_password, u.intentos_fallidos, u.bloqueado_hasta,
+              u.fecha_vigencia, u.solicitud_renovacion, u.fecha_solicitud_renovacion,
               r.codigo AS rol_codigo, r.nombre AS rol_nombre, r.modulos_predeterminados,
               s.nombre AS sucursal_nombre
        FROM usuarios u
@@ -1411,6 +1412,24 @@ async function login(req, res) {
         message: "Acceso bloqueado: Su cuenta se encuentra inactiva. Contacte a Gerencia."
       });
       return;
+    }
+    if (user.rol_codigo !== "SUPERADMIN" && user.fecha_vigencia) {
+      const vigDate = user.fecha_vigencia instanceof Date ? user.fecha_vigencia.toISOString().slice(0, 10) : String(user.fecha_vigencia).slice(0, 10);
+      const todayLima = (/* @__PURE__ */ new Date()).toLocaleDateString("en-CA", { timeZone: "America/Lima" });
+      if (vigDate < todayLima) {
+        const [y, m, d] = vigDate.split("-");
+        const formattedVig = `${d}/${m}/${y}`;
+        res.status(403).json({
+          success: false,
+          code: "VIGENCIA_EXPIRADA",
+          fechaVigencia: vigDate,
+          solicitudRenovacion: Boolean(user.solicitud_renovacion),
+          email: user.email,
+          nombreCompleto: user.nombre_completo,
+          message: `Usuario con vigencia finalizada (${formattedVig}). Solicite una renovaci\xF3n al Administrador.`
+        });
+        return;
+      }
     }
     if (user.bloqueado_hasta && new Date(user.bloqueado_hasta) > /* @__PURE__ */ new Date()) {
       const minutosRestantes = Math.ceil(
@@ -1848,6 +1867,53 @@ async function restablecerPasswordConCodigo(req, res) {
     });
   }
 }
+async function solicitarRenovacionVigencia(req, res) {
+  try {
+    const { email, motivo = "" } = req.body || {};
+    const cleanEmail = String(email || "").trim().toLowerCase();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      res.status(400).json({
+        success: false,
+        message: "Debe indicar un correo electr\xF3nico v\xE1lido."
+      });
+      return;
+    }
+    const [users] = await pool.query(
+      `SELECT id, nombre_completo, fecha_vigencia, solicitud_renovacion
+       FROM usuarios
+       WHERE LOWER(email) = ?
+       LIMIT 1`,
+      [cleanEmail]
+    );
+    if (users.length === 0) {
+      res.status(404).json({
+        success: false,
+        message: "No se encontr\xF3 una cuenta registrada con ese correo electr\xF3nico."
+      });
+      return;
+    }
+    const u = users[0];
+    const cleanMotivo = String(motivo || "").trim().slice(0, 250) || "Solicitud de renovaci\xF3n de vigencia laboral";
+    await pool.query(
+      `UPDATE usuarios
+       SET solicitud_renovacion = 1,
+           fecha_solicitud_renovacion = NOW(),
+           motivo_renovacion = ?
+       WHERE id = ?`,
+      [cleanMotivo, u.id]
+    );
+    res.json({
+      success: true,
+      message: "Tu solicitud de renovaci\xF3n fue enviada al Administrador. Espera su aprobaci\xF3n para volver a ingresar."
+    });
+  } catch (error) {
+    console.error("Error en solicitarRenovacionVigencia:", error);
+    res.status(500).json({
+      success: false,
+      message: "No se pudo registrar la solicitud de renovaci\xF3n."
+    });
+  }
+}
 
 // server/middlewares/auth.ts
 async function authenticateToken(req, res, next) {
@@ -1870,7 +1936,7 @@ async function authenticateToken(req, res, next) {
   }
   try {
     const [rows] = await pool.query(
-      `SELECT u.id, u.sucursal_id AS sucursalId, r.codigo AS rolCodigo, e.nombre AS estado
+      `SELECT u.id, u.sucursal_id AS sucursalId, u.fecha_vigencia AS fechaVigencia, r.codigo AS rolCodigo, e.nombre AS estado
        FROM usuarios u
        JOIN roles r ON u.rol_id = r.id
        JOIN estados e ON u.estado_id = e.id
@@ -1884,6 +1950,19 @@ async function authenticateToken(req, res, next) {
         message: "Acceso denegado: El usuario no existe o se encuentra inactivo."
       });
       return;
+    }
+    if (rows[0].rolCodigo !== "SUPERADMIN" && rows[0].fechaVigencia) {
+      const vigDate = rows[0].fechaVigencia instanceof Date ? rows[0].fechaVigencia.toISOString().slice(0, 10) : String(rows[0].fechaVigencia).slice(0, 10);
+      const todayLima = (/* @__PURE__ */ new Date()).toLocaleDateString("en-CA", { timeZone: "America/Lima" });
+      if (vigDate < todayLima) {
+        res.status(403).json({
+          success: false,
+          code: "VIGENCIA_EXPIRADA",
+          fechaVigencia: vigDate,
+          message: `Acceso bloqueado: Su vigencia laboral finaliz\xF3 el ${vigDate}. Solicite una renovaci\xF3n al Administrador.`
+        });
+        return;
+      }
     }
     req.user = {
       ...decoded,
@@ -2006,6 +2085,7 @@ var loginRateLimiter = rateLimit({
 // server/routes/auth.routes.ts
 var router = Router();
 router.post("/login", loginRateLimiter, login);
+router.post("/solicitar-renovacion", loginRateLimiter, solicitarRenovacionVigencia);
 router.post("/recuperar-password/solicitar", loginRateLimiter, solicitarRecuperacionPassword);
 router.post("/recuperar-password/verificar-codigo", loginRateLimiter, verificarCodigoRecuperacion);
 router.post("/recuperar-password/restablecer", loginRateLimiter, restablecerPasswordConCodigo);
@@ -2035,6 +2115,9 @@ function formatearUsuarioResponse(u) {
   const telefonoDescifrado = u.telefono_cifrado ? decryptSensitiveData(u.telefono_cifrado) : null;
   const documentoDescifrado = u.numero_documento_cifrado ? decryptSensitiveData(u.numero_documento_cifrado) : null;
   const modulosPermitidos = parseModulos(u.modulos_predeterminados);
+  const fechaVigencia = u.fecha_vigencia ? u.fecha_vigencia instanceof Date ? u.fecha_vigencia.toISOString().slice(0, 10) : String(u.fecha_vigencia).slice(0, 10) : null;
+  const todayLima = (/* @__PURE__ */ new Date()).toLocaleDateString("en-CA", { timeZone: "America/Lima" });
+  const vigenciaExpirada = Boolean(u.rol_codigo !== "SUPERADMIN" && fechaVigencia && fechaVigencia < todayLima);
   return {
     id: u.id,
     username: u.username,
@@ -2056,6 +2139,11 @@ function formatearUsuarioResponse(u) {
     requiereCambioPassword: Boolean(u.requiere_cambio_password),
     intentosFallidos: u.intentos_fallidos || 0,
     bloqueadoHasta: u.bloqueado_hasta,
+    fechaVigencia,
+    vigenciaExpirada,
+    solicitudRenovacion: Boolean(u.solicitud_renovacion),
+    fechaSolicitudRenovacion: u.fecha_solicitud_renovacion || null,
+    motivoRenovacion: u.motivo_renovacion || null,
     createdAt: u.created_at
   };
 }
@@ -2066,6 +2154,7 @@ async function getUsers(req, res) {
               u.telefono_cifrado, COALESCE(td.codigo, 'DNI') AS tipo_documento, u.numero_documento_cifrado,
               e.nombre AS estado, u.avatar_url, u.ultimo_acceso, u.created_at,
               u.requiere_cambio_password, u.intentos_fallidos, u.bloqueado_hasta,
+              u.fecha_vigencia, u.solicitud_renovacion, u.fecha_solicitud_renovacion, u.motivo_renovacion,
               r.codigo AS rol_codigo, r.nombre AS rol_nombre, r.modulos_predeterminados,
               s.id AS sucursal_id, s.nombre AS sucursal_nombre
        FROM usuarios u
@@ -2090,6 +2179,7 @@ async function getUserById(req, res) {
               u.telefono_cifrado, COALESCE(td.codigo, 'DNI') AS tipo_documento, u.numero_documento_cifrado,
               e.nombre AS estado, u.avatar_url, u.ultimo_acceso, u.created_at,
               u.requiere_cambio_password, u.intentos_fallidos, u.bloqueado_hasta,
+              u.fecha_vigencia, u.solicitud_renovacion, u.fecha_solicitud_renovacion, u.motivo_renovacion,
               r.codigo AS rol_codigo, r.nombre AS rol_nombre, r.modulos_predeterminados,
               s.id AS sucursal_id, s.nombre AS sucursal_nombre
        FROM usuarios u
@@ -2122,7 +2212,8 @@ async function createUser(req, res) {
       tipoDocumento,
       numeroDocumento,
       rolId,
-      sucursalId
+      sucursalId,
+      fechaVigencia
     } = req.body;
     const rolTarget = rolId || req.body.rol;
     if (!nombreCompleto || !email || !rolTarget) {
@@ -2183,13 +2274,14 @@ async function createUser(req, res) {
     const documentoCifrado = numeroDocumento ? encryptSensitiveData(numeroDocumento.trim()) : null;
     const tipoDocId = tipoDocumento === "RUC" ? 2 : tipoDocumento === "CE" ? 3 : 1;
     const adminId = req.user?.userId || null;
+    const cleanFechaVigencia = fechaVigencia && String(fechaVigencia).trim() ? String(fechaVigencia).trim().slice(0, 10) : null;
     const [result] = await pool.query(
       `INSERT INTO usuarios (
         username, password_hash, nombre_completo, email,
         telefono_cifrado, tipo_documento_id, numero_documento_cifrado,
         rol_id, sucursal_id, estado_id, requiere_cambio_password,
-        intentos_fallidos, created_by
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, TRUE, 0, ?)`,
+        intentos_fallidos, fecha_vigencia, created_by
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, TRUE, 0, ?, ?)`,
       [
         finalUsername,
         passwordHash,
@@ -2200,6 +2292,7 @@ async function createUser(req, res) {
         documentoCifrado,
         rol.id,
         sucursalId || null,
+        cleanFechaVigencia,
         adminId
       ]
     );
@@ -2250,7 +2343,8 @@ async function updateUser(req, res) {
       tipoDocumento,
       numeroDocumento,
       rolId,
-      sucursalId
+      sucursalId,
+      fechaVigencia
     } = req.body;
     const [existingRows] = await pool.query(
       `SELECT u.id, u.email, u.nombre_completo, u.username, r.codigo AS rol_codigo 
@@ -2346,6 +2440,15 @@ async function updateUser(req, res) {
     if (sucursalId !== void 0) {
       updates.push("sucursal_id = ?");
       params.push(sucursalId || null);
+    }
+    if (req.body.fechaVigencia !== void 0) {
+      const cleanVig = req.body.fechaVigencia && String(req.body.fechaVigencia).trim() ? String(req.body.fechaVigencia).trim().slice(0, 10) : null;
+      updates.push("fecha_vigencia = ?");
+      params.push(cleanVig);
+      const todayLima = (/* @__PURE__ */ new Date()).toLocaleDateString("en-CA", { timeZone: "America/Lima" });
+      if (!cleanVig || cleanVig >= todayLima) {
+        updates.push("solicitud_renovacion = 0", "fecha_solicitud_renovacion = NULL", "motivo_renovacion = NULL");
+      }
     }
     if (updates.length === 0) {
       res.status(400).json({ success: false, message: "No se enviaron campos para actualizar." });
@@ -2560,6 +2663,73 @@ async function unlockUser(req, res) {
   } catch (error) {
     console.error("Error en unlockUser:", error);
     res.status(500).json({ success: false, message: "Error desbloqueando usuario." });
+  }
+}
+async function gestionarRenovacionUsuario(req, res) {
+  try {
+    const userId = Number(req.params.id);
+    const { accion, nuevaFechaVigencia } = req.body || {};
+    if (isNaN(userId) || !["RENOVAR", "RECHAZAR"].includes(accion)) {
+      res.status(400).json({
+        success: false,
+        message: "Par\xE1metros inv\xE1lidos. Se requiere accion: RENOVAR o RECHAZAR."
+      });
+      return;
+    }
+    const [rows] = await pool.query(
+      "SELECT id, nombre_completo, username FROM usuarios WHERE id = ? LIMIT 1",
+      [userId]
+    );
+    if (rows.length === 0) {
+      res.status(404).json({ success: false, message: "Usuario no encontrado." });
+      return;
+    }
+    const u = rows[0];
+    if (accion === "RENOVAR") {
+      const cleanFecha = nuevaFechaVigencia && String(nuevaFechaVigencia).trim() ? String(nuevaFechaVigencia).trim().slice(0, 10) : null;
+      if (cleanFecha) {
+        const todayLima = (/* @__PURE__ */ new Date()).toLocaleDateString("en-CA", { timeZone: "America/Lima" });
+        if (cleanFecha < todayLima) {
+          res.status(400).json({
+            success: false,
+            message: "La nueva fecha de vigencia debe ser igual o posterior a la fecha de hoy."
+          });
+          return;
+        }
+      }
+      await pool.query(
+        `UPDATE usuarios
+         SET fecha_vigencia = ?,
+             estado_id = 1,
+             solicitud_renovacion = 0,
+             fecha_solicitud_renovacion = NULL,
+             motivo_renovacion = NULL,
+             intentos_fallidos = 0,
+             bloqueado_hasta = NULL
+         WHERE id = ?`,
+        [cleanFecha, userId]
+      );
+      res.json({
+        success: true,
+        fechaVigencia: cleanFecha,
+        message: cleanFecha ? `Vigencia de ${u.nombre_completo || u.username} renovada exitosamente hasta el ${cleanFecha}.` : `Vigencia de ${u.nombre_completo || u.username} renovada de forma indefinida.`
+      });
+    } else {
+      await pool.query(
+        `UPDATE usuarios
+         SET solicitud_renovacion = 0,
+             motivo_renovacion = NULL
+         WHERE id = ?`,
+        [userId]
+      );
+      res.json({
+        success: true,
+        message: `Solicitud de renovaci\xF3n de ${u.nombre_completo || u.username} rechazada. El usuario permanece bloqueado.`
+      });
+    }
+  } catch (error) {
+    console.error("Error en gestionarRenovacionUsuario:", error);
+    res.status(500).json({ success: false, message: "Error gestionando renovaci\xF3n del usuario." });
   }
 }
 async function getCompany(req, res) {
@@ -2901,6 +3071,7 @@ router2.delete("/usuarios/:id", authenticateToken, requireRoles("ADMIN", "SUPERA
 router2.patch("/usuarios/:id/estado", authenticateToken, requireRoles("ADMIN", "SUPERADMIN"), toggleUserStatus);
 router2.patch("/usuarios/:id/reset-password", authenticateToken, requireRoles("ADMIN", "SUPERADMIN"), resetUserPassword);
 router2.patch("/usuarios/:id/desbloquear", authenticateToken, requireRoles("ADMIN", "SUPERADMIN"), unlockUser);
+router2.put("/usuarios/:id/renovacion", authenticateToken, requireRoles("ADMIN", "SUPERADMIN"), gestionarRenovacionUsuario);
 router2.get("/empresa", authenticateToken, getCompany);
 router2.get("/sucursales", authenticateToken, getBranches);
 router2.get("/roles", authenticateToken, getRoles);
@@ -9043,6 +9214,25 @@ app.use((err, _req, res, _next) => {
   console.error("Error no controlado:", err);
   res.status(500).json({ success: false, message: "Error interno del servidor." });
 });
+async function ensureUserVigenciaColumns() {
+  try {
+    const columnsToEnsure = [
+      { name: "fecha_vigencia", ddl: "ADD COLUMN fecha_vigencia DATE NULL" },
+      { name: "solicitud_renovacion", ddl: "ADD COLUMN solicitud_renovacion TINYINT(1) NOT NULL DEFAULT 0" },
+      { name: "fecha_solicitud_renovacion", ddl: "ADD COLUMN fecha_solicitud_renovacion DATETIME NULL" },
+      { name: "motivo_renovacion", ddl: "ADD COLUMN motivo_renovacion VARCHAR(255) NULL" }
+    ];
+    for (const col of columnsToEnsure) {
+      const [rows] = await pool.query("SHOW COLUMNS FROM usuarios LIKE ?", [col.name]);
+      if (!Array.isArray(rows) || rows.length === 0) {
+        await pool.query(`ALTER TABLE usuarios ${col.ddl}`);
+        console.log(`\u2705 Columna '${col.name}' agregada autom\xE1ticamente a tabla usuarios.`);
+      }
+    }
+  } catch (err) {
+    console.warn("\u26A0\uFE0F No se pudieron verificar/crear columnas de vigencia en usuarios:", err);
+  }
+}
 async function startServer() {
   const dbOk = await testDbConnection();
   if (!dbOk) {
@@ -9054,6 +9244,7 @@ async function startServer() {
       process.env.DB_NAME || "mg_solutions_db"
     );
   } else {
+    await ensureUserVigenciaColumns();
     await seedSuperAdmin();
     await normalizeRolesModules();
     await seedPrintersCatalog();

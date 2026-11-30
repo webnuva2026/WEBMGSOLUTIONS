@@ -46,6 +46,7 @@ export async function login(req: Request, res: Response): Promise<void> {
               u.telefono_cifrado, COALESCE(td.codigo, 'DNI') AS tipo_documento, u.numero_documento_cifrado,
               e.nombre AS estado, u.avatar_url, u.sucursal_id,
               u.requiere_cambio_password, u.intentos_fallidos, u.bloqueado_hasta,
+              u.fecha_vigencia, u.solicitud_renovacion, u.fecha_solicitud_renovacion,
               r.codigo AS rol_codigo, r.nombre AS rol_nombre, r.modulos_predeterminados,
               s.nombre AS sucursal_nombre
        FROM usuarios u
@@ -75,6 +76,29 @@ export async function login(req: Request, res: Response): Promise<void> {
         message: 'Acceso bloqueado: Su cuenta se encuentra inactiva. Contacte a Gerencia.',
       });
       return;
+    }
+
+    // Verificar vigencia laboral / contrato (los SUPERADMIN no se bloquean por vigencia)
+    if (user.rol_codigo !== 'SUPERADMIN' && user.fecha_vigencia) {
+      const vigDate =
+        user.fecha_vigencia instanceof Date
+          ? user.fecha_vigencia.toISOString().slice(0, 10)
+          : String(user.fecha_vigencia).slice(0, 10);
+      const todayLima = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Lima' });
+      if (vigDate < todayLima) {
+        const [y, m, d] = vigDate.split('-');
+        const formattedVig = `${d}/${m}/${y}`;
+        res.status(403).json({
+          success: false,
+          code: 'VIGENCIA_EXPIRADA',
+          fechaVigencia: vigDate,
+          solicitudRenovacion: Boolean(user.solicitud_renovacion),
+          email: user.email,
+          nombreCompleto: user.nombre_completo,
+          message: `Usuario con vigencia finalizada (${formattedVig}). Solicite una renovación al Administrador.`,
+        });
+        return;
+      }
     }
 
     // Verificar si la cuenta está temporalmente bloqueada por intentos fallidos
@@ -673,6 +697,64 @@ export async function restablecerPasswordConCodigo(req: Request, res: Response):
     res.status(500).json({
       success: false,
       message: 'Error al restablecer la contraseña.',
+    });
+  }
+}
+
+/**
+ * POST /api/auth/solicitar-renovacion
+ * Permite a un usuario cuya vigencia expiró enviar una solicitud de renovación al Administrador.
+ */
+export async function solicitarRenovacionVigencia(req: Request, res: Response): Promise<void> {
+  try {
+    const { email, motivo = '' } = req.body || {};
+    const cleanEmail = String(email || '').trim().toLowerCase();
+
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      res.status(400).json({
+        success: false,
+        message: 'Debe indicar un correo electrónico válido.',
+      });
+      return;
+    }
+
+    const [users] = await pool.query<RowDataPacket[]>(
+      `SELECT id, nombre_completo, fecha_vigencia, solicitud_renovacion
+       FROM usuarios
+       WHERE LOWER(email) = ?
+       LIMIT 1`,
+      [cleanEmail]
+    );
+
+    if (users.length === 0) {
+      res.status(404).json({
+        success: false,
+        message: 'No se encontró una cuenta registrada con ese correo electrónico.',
+      });
+      return;
+    }
+
+    const u = users[0];
+    const cleanMotivo = String(motivo || '').trim().slice(0, 250) || 'Solicitud de renovación de vigencia laboral';
+
+    await pool.query(
+      `UPDATE usuarios
+       SET solicitud_renovacion = 1,
+           fecha_solicitud_renovacion = NOW(),
+           motivo_renovacion = ?
+       WHERE id = ?`,
+      [cleanMotivo, u.id]
+    );
+
+    res.json({
+      success: true,
+      message: 'Tu solicitud de renovación fue enviada al Administrador. Espera su aprobación para volver a ingresar.',
+    });
+  } catch (error) {
+    console.error('Error en solicitarRenovacionVigencia:', error);
+    res.status(500).json({
+      success: false,
+      message: 'No se pudo registrar la solicitud de renovación.',
     });
   }
 }

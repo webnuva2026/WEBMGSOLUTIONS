@@ -8,6 +8,7 @@ import {
   toggleUserStatus,
   resetUserPassword,
   unlockUser,
+  gestionarRenovacionUsuario,
   getCompany,
   getBranches,
   getRoles,
@@ -32,6 +33,7 @@ router.delete('/usuarios/:id', authenticateToken, requireRoles('ADMIN', 'SUPERAD
 router.patch('/usuarios/:id/estado', authenticateToken, requireRoles('ADMIN', 'SUPERADMIN'), toggleUserStatus);
 router.patch('/usuarios/:id/reset-password', authenticateToken, requireRoles('ADMIN', 'SUPERADMIN'), resetUserPassword);
 router.patch('/usuarios/:id/desbloquear', authenticateToken, requireRoles('ADMIN', 'SUPERADMIN'), unlockUser);
+router.put('/usuarios/:id/renovacion', authenticateToken, requireRoles('ADMIN', 'SUPERADMIN'), gestionarRenovacionUsuario);
 
 // â”€â”€â”€ EMPRESA (protegidas, lectura para todos, escritura solo ADMIN y SUPERADMIN) â”€â”€â”€
 router.get('/empresa', authenticateToken, getCompany);

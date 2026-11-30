@@ -21,6 +21,7 @@ export interface CreateUserData {
   rolId?: number;
   rol?: string;
   sucursalId?: number | null;
+  fechaVigencia?: string | null;
 }
 
 export interface CreateRoleData {
@@ -111,6 +112,18 @@ export const userService = {
     const res = await fetch(`${API_BASE_URL}/usuarios/${id}/desbloquear`, {
       method: 'PATCH',
       headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
+
+  async gestionarRenovacion(
+    id: number,
+    payload: { accion: 'RENOVAR' | 'RECHAZAR'; nuevaFechaVigencia?: string | null }
+  ): Promise<{ success: boolean; message: string; fechaVigencia?: string | null }> {
+    const res = await fetch(`${API_BASE_URL}/usuarios/${id}/renovacion`, {
+      method: 'PUT',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
     });
     return res.json();
   },

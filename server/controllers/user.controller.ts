@@ -43,6 +43,14 @@ function formatearUsuarioResponse(u: RowDataPacket) {
 
   const modulosPermitidos = parseModulos(u.modulos_predeterminados);
 
+  const fechaVigencia = u.fecha_vigencia
+    ? (u.fecha_vigencia instanceof Date
+        ? u.fecha_vigencia.toISOString().slice(0, 10)
+        : String(u.fecha_vigencia).slice(0, 10))
+    : null;
+  const todayLima = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Lima' });
+  const vigenciaExpirada = Boolean(u.rol_codigo !== 'SUPERADMIN' && fechaVigencia && fechaVigencia < todayLima);
+
   return {
     id: u.id,
     username: u.username,
@@ -64,6 +72,11 @@ function formatearUsuarioResponse(u: RowDataPacket) {
     requiereCambioPassword: Boolean(u.requiere_cambio_password),
     intentosFallidos: u.intentos_fallidos || 0,
     bloqueadoHasta: u.bloqueado_hasta,
+    fechaVigencia,
+    vigenciaExpirada,
+    solicitudRenovacion: Boolean(u.solicitud_renovacion),
+    fechaSolicitudRenovacion: u.fecha_solicitud_renovacion || null,
+    motivoRenovacion: u.motivo_renovacion || null,
     createdAt: u.created_at,
   };
 }
@@ -83,6 +96,7 @@ export async function getUsers(req: AuthenticatedRequest, res: Response): Promis
               u.telefono_cifrado, COALESCE(td.codigo, 'DNI') AS tipo_documento, u.numero_documento_cifrado,
               e.nombre AS estado, u.avatar_url, u.ultimo_acceso, u.created_at,
               u.requiere_cambio_password, u.intentos_fallidos, u.bloqueado_hasta,
+              u.fecha_vigencia, u.solicitud_renovacion, u.fecha_solicitud_renovacion, u.motivo_renovacion,
               r.codigo AS rol_codigo, r.nombre AS rol_nombre, r.modulos_predeterminados,
               s.id AS sucursal_id, s.nombre AS sucursal_nombre
        FROM usuarios u
@@ -114,6 +128,7 @@ export async function getUserById(req: AuthenticatedRequest, res: Response): Pro
               u.telefono_cifrado, COALESCE(td.codigo, 'DNI') AS tipo_documento, u.numero_documento_cifrado,
               e.nombre AS estado, u.avatar_url, u.ultimo_acceso, u.created_at,
               u.requiere_cambio_password, u.intentos_fallidos, u.bloqueado_hasta,
+              u.fecha_vigencia, u.solicitud_renovacion, u.fecha_solicitud_renovacion, u.motivo_renovacion,
               r.codigo AS rol_codigo, r.nombre AS rol_nombre, r.modulos_predeterminados,
               s.id AS sucursal_id, s.nombre AS sucursal_nombre
        FROM usuarios u
@@ -157,6 +172,7 @@ export async function createUser(req: AuthenticatedRequest, res: Response): Prom
       numeroDocumento,
       rolId,
       sucursalId,
+      fechaVigencia,
     } = req.body;
 
     const rolTarget = rolId || req.body.rol;
@@ -241,6 +257,10 @@ export async function createUser(req: AuthenticatedRequest, res: Response): Prom
     const tipoDocId = tipoDocumento === 'RUC' ? 2 : (tipoDocumento === 'CE' ? 3 : 1);
 
     const adminId = req.user?.userId || null;
+    const cleanFechaVigencia =
+      fechaVigencia && String(fechaVigencia).trim()
+        ? String(fechaVigencia).trim().slice(0, 10)
+        : null;
 
     // Insertar usuario
     const [result] = await pool.query<ResultSetHeader>(
@@ -248,8 +268,8 @@ export async function createUser(req: AuthenticatedRequest, res: Response): Prom
         username, password_hash, nombre_completo, email,
         telefono_cifrado, tipo_documento_id, numero_documento_cifrado,
         rol_id, sucursal_id, estado_id, requiere_cambio_password,
-        intentos_fallidos, created_by
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, TRUE, 0, ?)`,
+        intentos_fallidos, fecha_vigencia, created_by
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, TRUE, 0, ?, ?)`,
       [
         finalUsername,
         passwordHash,
@@ -260,6 +280,7 @@ export async function createUser(req: AuthenticatedRequest, res: Response): Prom
         documentoCifrado,
         rol.id,
         sucursalId || null,
+        cleanFechaVigencia,
         adminId,
       ]
     );
@@ -319,6 +340,7 @@ export async function updateUser(req: AuthenticatedRequest, res: Response): Prom
       numeroDocumento,
       rolId,
       sucursalId,
+      fechaVigencia,
     } = req.body;
 
     // Verificar que el usuario exista y obtener datos actuales para detectar cambios
@@ -416,6 +438,17 @@ export async function updateUser(req: AuthenticatedRequest, res: Response): Prom
       }
     }
     if (sucursalId !== undefined) { updates.push('sucursal_id = ?'); params.push(sucursalId || null); }
+    if (req.body.fechaVigencia !== undefined) {
+      const cleanVig = req.body.fechaVigencia && String(req.body.fechaVigencia).trim()
+        ? String(req.body.fechaVigencia).trim().slice(0, 10)
+        : null;
+      updates.push('fecha_vigencia = ?');
+      params.push(cleanVig);
+      const todayLima = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Lima' });
+      if (!cleanVig || cleanVig >= todayLima) {
+        updates.push('solicitud_renovacion = 0', 'fecha_solicitud_renovacion = NULL', 'motivo_renovacion = NULL');
+      }
+    }
 
     if (updates.length === 0) {
       res.status(400).json({ success: false, message: 'No se enviaron campos para actualizar.' });
@@ -697,6 +730,92 @@ export async function unlockUser(req: AuthenticatedRequest, res: Response): Prom
   } catch (error) {
     console.error('Error en unlockUser:', error);
     res.status(500).json({ success: false, message: 'Error desbloqueando usuario.' });
+  }
+}
+
+/**
+ * PUT /api/usuarios/:id/renovacion
+ * Permite al Administrador aprobar (asignando nueva fecha o indefinido) o rechazar
+ * una solicitud de renovación de vigencia de un usuario.
+ */
+export async function gestionarRenovacionUsuario(req: AuthenticatedRequest, res: Response): Promise<void> {
+  try {
+    const userId = Number(req.params.id);
+    const { accion, nuevaFechaVigencia } = req.body || {};
+
+    if (isNaN(userId) || !['RENOVAR', 'RECHAZAR'].includes(accion)) {
+      res.status(400).json({
+        success: false,
+        message: 'Parámetros inválidos. Se requiere accion: RENOVAR o RECHAZAR.',
+      });
+      return;
+    }
+
+    const [rows] = await pool.query<RowDataPacket[]>(
+      'SELECT id, nombre_completo, username FROM usuarios WHERE id = ? LIMIT 1',
+      [userId]
+    );
+    if (rows.length === 0) {
+      res.status(404).json({ success: false, message: 'Usuario no encontrado.' });
+      return;
+    }
+
+    const u = rows[0];
+
+    if (accion === 'RENOVAR') {
+      const cleanFecha =
+        nuevaFechaVigencia && String(nuevaFechaVigencia).trim()
+          ? String(nuevaFechaVigencia).trim().slice(0, 10)
+          : null;
+
+      if (cleanFecha) {
+        const todayLima = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Lima' });
+        if (cleanFecha < todayLima) {
+          res.status(400).json({
+            success: false,
+            message: 'La nueva fecha de vigencia debe ser igual o posterior a la fecha de hoy.',
+          });
+          return;
+        }
+      }
+
+      await pool.query(
+        `UPDATE usuarios
+         SET fecha_vigencia = ?,
+             estado_id = 1,
+             solicitud_renovacion = 0,
+             fecha_solicitud_renovacion = NULL,
+             motivo_renovacion = NULL,
+             intentos_fallidos = 0,
+             bloqueado_hasta = NULL
+         WHERE id = ?`,
+        [cleanFecha, userId]
+      );
+
+      res.json({
+        success: true,
+        fechaVigencia: cleanFecha,
+        message: cleanFecha
+          ? `Vigencia de ${u.nombre_completo || u.username} renovada exitosamente hasta el ${cleanFecha}.`
+          : `Vigencia de ${u.nombre_completo || u.username} renovada de forma indefinida.`,
+      });
+    } else {
+      await pool.query(
+        `UPDATE usuarios
+         SET solicitud_renovacion = 0,
+             motivo_renovacion = NULL
+         WHERE id = ?`,
+        [userId]
+      );
+
+      res.json({
+        success: true,
+        message: `Solicitud de renovación de ${u.nombre_completo || u.username} rechazada. El usuario permanece bloqueado.`,
+      });
+    }
+  } catch (error) {
+    console.error('Error en gestionarRenovacionUsuario:', error);
+    res.status(500).json({ success: false, message: 'Error gestionando renovación del usuario.' });
   }
 }
 

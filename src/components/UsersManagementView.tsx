@@ -39,6 +39,8 @@ import {
   Mail,
   Copy,
   Cpu,
+  Calendar,
+  Clock,
 } from 'lucide-react';
 import { Usuario, UserRole, EstadoRegistro, MODULOS_DISPONIBLES, Rol, Sucursal, normalizeModuleIds } from '../types';
 import { userService, CreateRoleData } from '../services/user.service';
@@ -135,6 +137,42 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
   } | null>(null);
   const [copiedPassword, setCopiedPassword] = useState(false);
 
+  // Modal de Renovación de Vigencia / Contrato
+  const [renewalModalUser, setRenewalModalUser] = useState<Usuario | null>(null);
+  const [renewalNewDate, setRenewalNewDate] = useState<string>('');
+  const [renewalLoading, setRenewalLoading] = useState(false);
+
+  const addMonthsFromToday = (months: number): string => {
+    const d = new Date();
+    d.setMonth(d.getMonth() + months);
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
+  };
+
+  const getVigenciaStatus = (u: Usuario) => {
+    if (u.rol === 'SUPERADMIN' || !u.fechaVigencia) {
+      return { type: 'INDEFINIDO' as const, label: 'Indefinido', daysLeft: null };
+    }
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Lima' });
+    const [y, m, d] = u.fechaVigencia.split('-');
+    const formatted = `${d}/${m}/${y}`;
+    if (u.fechaVigencia < today) {
+      return { type: 'EXPIRADA' as const, label: `Finalizada (${formatted})`, daysLeft: -1 };
+    }
+    const diffMs = new Date(`${u.fechaVigencia}T00:00:00`).getTime() - new Date(`${today}T00:00:00`).getTime();
+    const daysLeft = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
+    if (daysLeft <= 7) {
+      return {
+        type: 'POR_VENCER' as const,
+        label: daysLeft === 0 ? `Vence hoy (${formatted})` : `Vence en ${daysLeft}d (${formatted})`,
+        daysLeft,
+      };
+    }
+    return { type: 'VIGENTE' as const, label: `Hasta ${formatted}`, daysLeft };
+  };
+
   // User Form
   const [userForm, setUserForm] = useState<{
     username: string;
@@ -147,6 +185,7 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
     rol: string;
     sucursalId?: number | null;
     estado: EstadoRegistro;
+    fechaVigencia: string;
     modulosPermitidos: string[];
   }>({
     username: '',
@@ -159,6 +198,7 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
     rol: 'SECRETARIA',
     sucursalId: null,
     estado: 'ACTIVO',
+    fechaVigencia: '',
     modulosPermitidos: ['panel-recepcion', 'taller', 'equipos', 'ventas', 'clientes'],
   });
 
@@ -280,6 +320,7 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
       rol: defaultRol ? defaultRol.codigo : 'SECRETARIA',
       sucursalId: defaultSucursal ? defaultSucursal.id : null,
       estado: 'ACTIVO',
+      fechaVigencia: '',
       modulosPermitidos: normalizeModuleIds(defaultRol?.modulosPredeterminados || ['ventas']),
     });
     setIsUserModalOpen(true);
@@ -300,9 +341,42 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
       rol: u.rol,
       sucursalId: u.sucursalId !== undefined ? u.sucursalId : null,
       estado: u.estado,
+      fechaVigencia: u.fechaVigencia || '',
       modulosPermitidos: normalizeModuleIds(u.modulosPermitidos || userRole?.modulosPredeterminados || ['ventas']),
     });
     setIsUserModalOpen(true);
+  };
+
+  // Abrir modal de renovación de vigencia
+  const handleOpenRenewalModal = (u: Usuario) => {
+    setRenewalModalUser(u);
+    setRenewalNewDate(addMonthsFromToday(3));
+  };
+
+  const handleExecuteRenewal = async (accion: 'RENOVAR' | 'RECHAZAR') => {
+    if (!renewalModalUser) return;
+    setRenewalLoading(true);
+    try {
+      const res = await userService.gestionarRenovacion(renewalModalUser.id, {
+        accion,
+        nuevaFechaVigencia: accion === 'RENOVAR' ? (renewalNewDate.trim() || null) : undefined,
+      });
+      if (res.success) {
+        onShowToast(
+          accion === 'RENOVAR' ? 'Vigencia Renovada' : 'Solicitud Rechazada',
+          res.message,
+          accion === 'RENOVAR' ? 'success' : 'info'
+        );
+        setRenewalModalUser(null);
+        loadUsers();
+      } else {
+        onShowToast('Error', res.message || 'No se pudo procesar la renovación.', 'error');
+      }
+    } catch (err: any) {
+      onShowToast('Error', err?.message || 'Error conectando con el servidor.', 'error');
+    } finally {
+      setRenewalLoading(false);
+    }
   };
 
   // Consultar documento ante RENIEC (DNI) / SUNAT (RUC)
@@ -433,10 +507,12 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
           rolId: selectedRoleObj?.id,
           rol: userForm.rol,
           sucursalId: userForm.sucursalId,
+          fechaVigencia: userForm.rol === 'SUPERADMIN' ? null : (userForm.fechaVigencia.trim() || null),
         });
 
         if (res.success) {
           const updatedSucursal = sucursalesList.find(s => s.id === userForm.sucursalId);
+          const newVig = userForm.rol === 'SUPERADMIN' ? null : (userForm.fechaVigencia.trim() || null);
           const updatedUser: Usuario = {
             ...editingUser,
             nombreCompleto: userForm.nombreCompleto.trim(),
@@ -446,11 +522,13 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
             sucursalId: userForm.sucursalId,
             sucursalNombre: updatedSucursal ? updatedSucursal.nombre : null,
             estado: userForm.estado,
+            fechaVigencia: newVig,
             modulosPermitidos: userForm.modulosPermitidos,
           };
           setUsuariosList(prev => prev.map(u => u.id === editingUser.id ? updatedUser : u));
           onSaveUsuario(updatedUser);
           setIsUserModalOpen(false);
+          loadUsers();
           onShowToast('Usuario actualizado', `Datos de @${userForm.username} actualizados.`, 'success');
         } else {
           onShowToast('Error', res.message || 'Error actualizando usuario.', 'error');
@@ -468,6 +546,7 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
           rolId: selectedRoleObj?.id,
           rol: userForm.rol,
           sucursalId: userForm.sucursalId,
+          fechaVigencia: userForm.rol === 'SUPERADMIN' ? null : (userForm.fechaVigencia.trim() || null),
         });
 
         if (res.success) {
@@ -766,6 +845,47 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
       {/* ───────────────────────────────────────────────────────────── */}
       {activeTab === 'usuarios' && (
         <>
+          {/* Banner de Solicitudes de Renovación Pendientes */}
+          {usuariosList.some((u) => u.solicitudRenovacion) && (
+            <div className="mb-5 rounded-2xl border-2 border-amber-300 bg-amber-50 p-4 shadow-xs space-y-2.5">
+              <div className="flex items-center gap-2 text-amber-900 font-black text-xs">
+                <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>
+                  Solicitudes de Renovación de Vigencia Pendientes (
+                  {usuariosList.filter((u) => u.solicitudRenovacion).length})
+                </span>
+              </div>
+              <div className="space-y-2">
+                {usuariosList
+                  .filter((u) => u.solicitudRenovacion)
+                  .map((u) => (
+                    <div
+                      key={u.id}
+                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl bg-white border border-amber-200 px-3.5 py-2.5 text-xs"
+                    >
+                      <div>
+                        <span className="font-bold text-slate-900">{u.nombreCompleto}</span>{' '}
+                        <span className="text-slate-500">({u.email})</span>
+                        {u.motivoRenovacion && (
+                          <p className="text-[11px] text-amber-800 italic mt-0.5">"{u.motivoRenovacion}"</p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenRenewalModal(u)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#00346F] hover:bg-[#004A99] text-white px-3 py-1.5 text-[11px] font-bold cursor-pointer transition-colors"
+                        >
+                          <Calendar className="w-3.5 h-3.5" />
+                          Revisar / Renovar
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          )}
+
           {/* Filter and Search Bar */}
           <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex flex-col md:flex-row gap-4 items-end mb-6">
             <div className="flex-1 w-full">
@@ -819,6 +939,7 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                     <th className="py-3 px-4">Nombre Completo</th>
                     <th className="py-3 px-4">Rol Asignado</th>
                     <th className="py-3 px-4">Sucursal</th>
+                    <th className="py-3 px-4">Vigencia / Contrato</th>
                     <th className="py-3 px-4">Módulos Visibles</th>
                     <th className="py-3 px-4 text-center">Estado</th>
                     <th className="py-3 px-4">Último Acceso</th>
@@ -828,14 +949,14 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                 <tbody className="divide-y divide-slate-100">
                   {loadingUsers ? (
                     <tr>
-                      <td colSpan={8} className="py-8 text-center text-slate-400">
+                      <td colSpan={9} className="py-8 text-center text-slate-400">
                         <Loader2 className="w-6 h-6 animate-spin mx-auto mb-2 text-[#00346F]" />
                         Cargando usuarios...
                       </td>
                     </tr>
                   ) : filteredUsers.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="py-8 text-center text-slate-400">
+                      <td colSpan={9} className="py-8 text-center text-slate-400">
                         No se encontraron usuarios con los filtros aplicados.
                       </td>
                     </tr>
@@ -844,6 +965,7 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                       const roleBadge = getRoleBadge(u.rol, (u as any).rolNombre);
                       const normalizedUserMods = normalizeModuleIds(u.modulosPermitidos);
                       const allowedCount = normalizedUserMods.length;
+                      const vig = getVigenciaStatus(u);
                       return (
                         <tr key={u.id} className={idx % 2 === 1 ? 'bg-[#F8FAFC]' : 'bg-white'}>
                           <td className="py-3.5 px-4 font-mono font-bold text-[#00346F]">
@@ -875,6 +997,34 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                                 <span>Sin sucursal</span>
                               </span>
                             )}
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <div className="flex flex-col items-start gap-1">
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                  vig.type === 'EXPIRADA'
+                                    ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                    : vig.type === 'POR_VENCER'
+                                    ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                    : vig.type === 'VIGENTE'
+                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                    : 'bg-slate-100 text-slate-600 border-slate-200'
+                                }`}
+                              >
+                                <Calendar className="w-3 h-3" />
+                                {vig.label}
+                              </span>
+                              {u.solicitudRenovacion && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenRenewalModal(u)}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black bg-amber-500 text-white hover:bg-amber-600 cursor-pointer shadow-xs"
+                                >
+                                  <Clock className="w-2.5 h-2.5" />
+                                  Renovación solicitada
+                                </button>
+                              )}
+                            </div>
                           </td>
                           <td className="py-3.5 px-4">
                             <div className="flex items-center gap-1.5 flex-wrap">
@@ -921,6 +1071,17 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                           </td>
                           <td className="py-3.5 px-4 text-right">
                             <div className="flex items-center justify-end gap-1.5">
+                              {u.rol !== 'SUPERADMIN' && (vig.type === 'EXPIRADA' || vig.type === 'POR_VENCER' || u.solicitudRenovacion) && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenRenewalModal(u)}
+                                  className="px-2.5 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer shadow-xs"
+                                  title="Renovar o gestionar vigencia del contrato"
+                                >
+                                  <Calendar className="w-3.5 h-3.5" />
+                                  Renovar
+                                </button>
+                              )}
                               <button
                                 onClick={() => handleResetPassword(u)}
                                 className="p-1.5 hover:bg-slate-100 text-slate-500 hover:text-amber-600 rounded-lg transition-colors"
@@ -1288,6 +1449,52 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                     </select>
                   </div>
                 </div>
+
+                {/* Vigencia Laboral / Contrato */}
+                {userForm.rol !== 'SUPERADMIN' && (
+                  <div className="pt-3 border-t border-slate-100">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-1.5">
+                      <label className="font-semibold text-slate-700 flex items-center gap-1.5">
+                        <Calendar className="w-3.5 h-3.5 text-[#00346F]" />
+                        <span>Fecha de Vigencia / Fin de Contrato</span>
+                        <span className="text-[10px] font-normal text-slate-400">(Vacío = Indefinido)</span>
+                      </label>
+                      <div className="flex flex-wrap items-center gap-1">
+                        {[
+                          { label: '+1 mes', months: 1 },
+                          { label: '+3 meses', months: 3 },
+                          { label: '+6 meses', months: 6 },
+                          { label: '+1 año', months: 12 },
+                        ].map((opt) => (
+                          <button
+                            key={opt.months}
+                            type="button"
+                            onClick={() => setUserForm({ ...userForm, fechaVigencia: addMonthsFromToday(opt.months) })}
+                            className="px-2 py-0.5 rounded-md bg-blue-50 hover:bg-blue-100 text-[#00346F] text-[10px] font-bold border border-blue-200 cursor-pointer transition-colors"
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => setUserForm({ ...userForm, fechaVigencia: '' })}
+                          className="px-2 py-0.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-600 text-[10px] font-bold cursor-pointer transition-colors"
+                        >
+                          Indefinido
+                        </button>
+                      </div>
+                    </div>
+                    <input
+                      type="date"
+                      value={userForm.fechaVigencia}
+                      onChange={(e) => setUserForm({ ...userForm, fechaVigencia: e.target.value })}
+                      className="w-full sm:w-64 p-2 bg-white border border-slate-300 rounded-lg font-semibold text-slate-800 focus:outline-none focus:border-[#00346F]"
+                    />
+                    <p className="text-[10px] text-slate-500 mt-1">
+                      Al cumplirse esta fecha, la cuenta se bloqueará automáticamente y el usuario deberá solicitar renovación al Administrador.
+                    </p>
+                  </div>
+                )}
               </div>
 
               {/* Module Permissions (Solo Lectura - Heredados del Rol) */}
@@ -1517,6 +1724,137 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* ───────────────────────────────────────────────────────────── */}
+      {/* MODAL DE RENOVACIÓN DE VIGENCIA / CONTRATO (ADMINISTRADOR)    */}
+      {/* ───────────────────────────────────────────────────────────── */}
+      {renewalModalUser && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden">
+            <div className="bg-gradient-to-r from-[#00346F] to-indigo-700 text-white px-5 py-4 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center">
+                  <Calendar className="w-5 h-5" />
+                </div>
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-blue-200">
+                    Gestión de Vigencia Laboral
+                  </span>
+                  <h3 className="text-sm font-black">Renovar Acceso de Usuario</h3>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRenewalModalUser(null)}
+                className="text-white/80 hover:text-white p-1 rounded-lg hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs">
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 space-y-1">
+                <p className="font-black text-slate-900 text-sm">{renewalModalUser.nombreCompleto}</p>
+                <p className="text-slate-600">
+                  @{renewalModalUser.username} • {renewalModalUser.email}
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  Vigencia actual:{' '}
+                  <strong className="text-rose-700">
+                    {renewalModalUser.fechaVigencia
+                      ? renewalModalUser.fechaVigencia.split('-').reverse().join('/')
+                      : 'Indefinido'}
+                  </strong>
+                </p>
+                {renewalModalUser.motivoRenovacion && (
+                  <div className="mt-2 rounded-lg bg-amber-50 border border-amber-200 p-2 text-amber-900 italic">
+                    "{renewalModalUser.motivoRenovacion}"
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1.5">
+                  Nueva Fecha de Vigencia / Fin de Contrato
+                </label>
+                <div className="flex flex-wrap gap-1.5 mb-2">
+                  {[
+                    { label: '+1 mes', months: 1 },
+                    { label: '+3 meses', months: 3 },
+                    { label: '+6 meses', months: 6 },
+                    { label: '+1 año', months: 12 },
+                  ].map((opt) => (
+                    <button
+                      key={opt.months}
+                      type="button"
+                      onClick={() => setRenewalNewDate(addMonthsFromToday(opt.months))}
+                      className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#00346F] text-[11px] font-bold border border-blue-200 cursor-pointer transition-colors"
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => setRenewalNewDate('')}
+                    className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold cursor-pointer transition-colors"
+                  >
+                    Indefinido
+                  </button>
+                </div>
+                <input
+                  type="date"
+                  value={renewalNewDate}
+                  onChange={(e) => setRenewalNewDate(e.target.value)}
+                  className="w-full p-2.5 bg-white border border-slate-300 rounded-xl font-bold text-slate-800 focus:outline-none focus:border-[#00346F]"
+                />
+                <p className="text-[10px] text-slate-500 mt-1">
+                  {renewalNewDate
+                    ? `El usuario quedará activo y desbloqueado hasta el ${renewalNewDate.split('-').reverse().join('/')}.`
+                    : 'Sin fecha límite: el usuario quedará activo con vigencia indefinida.'}
+                </p>
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2">
+              {renewalModalUser.solicitudRenovacion ? (
+                <button
+                  type="button"
+                  disabled={renewalLoading}
+                  onClick={() => handleExecuteRenewal('RECHAZAR')}
+                  className="px-3 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  Rechazar Solicitud
+                </button>
+              ) : (
+                <span />
+              )}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={renewalLoading}
+                  onClick={() => setRenewalModalUser(null)}
+                  className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 text-xs font-bold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={renewalLoading}
+                  onClick={() => handleExecuteRenewal('RENOVAR')}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black shadow-sm flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  {renewalLoading ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                  )}
+                  Aprobar y Renovar
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

@@ -39,7 +39,7 @@ export async function authenticateToken(
   try {
     // Verificar que el usuario sigue activo y sincronizar su rol y sede vigentes desde BD
     const [rows] = await pool.query<RowDataPacket[]>(
-      `SELECT u.id, u.sucursal_id AS sucursalId, r.codigo AS rolCodigo, e.nombre AS estado
+      `SELECT u.id, u.sucursal_id AS sucursalId, u.fecha_vigencia AS fechaVigencia, r.codigo AS rolCodigo, e.nombre AS estado
        FROM usuarios u
        JOIN roles r ON u.rol_id = r.id
        JOIN estados e ON u.estado_id = e.id
@@ -54,6 +54,23 @@ export async function authenticateToken(
         message: 'Acceso denegado: El usuario no existe o se encuentra inactivo.',
       });
       return;
+    }
+
+    if (rows[0].rolCodigo !== 'SUPERADMIN' && rows[0].fechaVigencia) {
+      const vigDate =
+        rows[0].fechaVigencia instanceof Date
+          ? rows[0].fechaVigencia.toISOString().slice(0, 10)
+          : String(rows[0].fechaVigencia).slice(0, 10);
+      const todayLima = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Lima' });
+      if (vigDate < todayLima) {
+        res.status(403).json({
+          success: false,
+          code: 'VIGENCIA_EXPIRADA',
+          fechaVigencia: vigDate,
+          message: `Acceso bloqueado: Su vigencia laboral finalizó el ${vigDate}. Solicite una renovación al Administrador.`,
+        });
+        return;
+      }
     }
 
     req.user = {
