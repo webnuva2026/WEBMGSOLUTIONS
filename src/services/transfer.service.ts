@@ -82,12 +82,21 @@ export const transferService = {
     }
   },
 
-  async updateEstado(movimientoId: number, estadoCodigo: EstadoMovimientoInventario, usuarioNombre: string): Promise<TransferResponse> {
+  async updateEstado(
+    movimientoId: number,
+    estadoCodigo: EstadoMovimientoInventario,
+    usuarioNombre: string,
+    series?: string[]
+  ): Promise<TransferResponse> {
     try {
       const res = await fetch(`${API_BASE_URL}/almacen/movimientos/${movimientoId}/estado`, {
         method: 'PUT',
         headers: getAuthHeaders(),
-        body: JSON.stringify({ estadoCodigo, usuarioNombre }),
+        body: JSON.stringify({
+          estadoCodigo,
+          usuarioNombre,
+          ...(series && series.length > 0 ? { series } : {}),
+        }),
       });
       return await res.json();
     } catch (error: any) {

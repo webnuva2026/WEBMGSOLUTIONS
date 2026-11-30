@@ -687,15 +687,26 @@ export function App() {
     }
   };
 
-  const handleUpdateMovimiento = async (movimientoId: number, nuevoEstado: EstadoMovimientoInventario) => {
+  const handleUpdateMovimiento = async (
+    movimientoId: number,
+    nuevoEstado: EstadoMovimientoInventario,
+    series?: string[]
+  ) => {
     setActionLoading(true);
-    const res = await transferService.updateEstado(movimientoId, nuevoEstado, currentUser?.nombreCompleto || 'Usuario');
+    const res = await transferService.updateEstado(
+      movimientoId,
+      nuevoEstado,
+      currentUser?.nombreCompleto || 'Usuario',
+      series
+    );
     setActionLoading(false);
     if (res.success) {
       showToast('Estado actualizado', res.message || `Movimiento actualizado a ${nuevoEstado}.`, 'success');
       loadDatabaseData();
+      return true;
     } else {
       showToast('Error', res.message || 'No se pudo actualizar el estado.', 'error');
+      return false;
     }
   };
 

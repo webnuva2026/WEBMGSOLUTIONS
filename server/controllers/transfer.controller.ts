@@ -302,7 +302,7 @@ export async function updateEstadoMovimiento(req: Request, res: Response): Promi
   const connection = await pool.getConnection();
   try {
     const movimientoId = Number(req.params.id);
-    const { estadoCodigo, usuarioNombre = 'Administrador' } = req.body;
+    const { estadoCodigo, usuarioNombre = 'Administrador', series } = req.body;
 
     if (isNaN(movimientoId) || !estadoCodigo) {
       res.status(400).json({ success: false, message: 'ID de movimiento y estadoCodigo son requeridos.' });
@@ -515,7 +515,42 @@ export async function updateEstadoMovimiento(req: Request, res: Response): Promi
         extraUpdate = ', aprobado_por = ?, fecha_aprobacion = NOW()';
         updateParams.push(usuarioNombre);
       } else if (estadoCodigo === 'EN_TRANSITO') {
-        extraUpdate = ', fecha_envio = NOW()';
+        // Si la sede origen asigna números de serie físicos al despachar, validarlos y guardarlos
+        const providedSeries = Array.isArray(series)
+          ? series.map((s: any) => String(s).trim()).filter(Boolean)
+          : [];
+
+        if (providedSeries.length > 0) {
+          if (providedSeries.length !== Number(mov.cantidad)) {
+            await connection.rollback();
+            res.status(400).json({
+              success: false,
+              message: `Debe seleccionar exactamente ${mov.cantidad} número(s) de serie para despachar. (Seleccionados: ${providedSeries.length}).`,
+            });
+            return;
+          }
+
+          const [seriesCheck] = await connection.query<RowDataPacket[]>(
+            `SELECT numero_serie FROM producto_unidades
+             WHERE producto_id = ? AND sucursal_id = ? AND estado_unidad_id = 1 AND numero_serie IN (?)
+             FOR UPDATE`,
+            [mov.producto_id, mov.sede_origen_id, providedSeries]
+          );
+
+          if (seriesCheck.length !== providedSeries.length) {
+            await connection.rollback();
+            res.status(400).json({
+              success: false,
+              message: 'Una o más series seleccionadas ya no están disponibles en la sede origen.',
+            });
+            return;
+          }
+
+          extraUpdate = ', series = ?, fecha_envio = NOW()';
+          updateParams.push(JSON.stringify(providedSeries));
+        } else {
+          extraUpdate = ', fecha_envio = NOW()';
+        }
       }
 
       updateParams.push(movimientoId);

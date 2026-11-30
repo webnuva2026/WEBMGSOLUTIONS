@@ -27,7 +27,7 @@ interface InventoryTransfersViewProps {
   sucursales: Sucursal[];
   movimientos: MovimientoInventario[];
   onSaveMovimiento: (data: any) => Promise<boolean | void> | void;
-  onUpdateMovimiento: (movimientoId: number, nuevoEstado: EstadoMovimientoInventario) => Promise<boolean | void> | void;
+  onUpdateMovimiento: (movimientoId: number, nuevoEstado: EstadoMovimientoInventario, series?: string[]) => Promise<boolean | void> | void;
   onShowToast: (title: string, message?: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
   currentUserName: string;
   currentUserRole: UserRole;
@@ -65,12 +65,11 @@ export const InventoryTransfersView: React.FC<InventoryTransfersViewProps> = ({
   const activeBranches = sucursales.filter((b) => b.estado === 'ACTIVO');
 
   // Estados de filtros y búsqueda
-  const [filterTab, setFilterTab] = useState<'TODOS' | 'PRESTAMO' | 'TRASLADO' | 'PENDIENTES'>('TODOS');
+  const [filterTab, setFilterTab] = useState<'TODOS' | 'PENDIENTES' | 'EN_TRANSITO' | 'COMPLETADOS'>('TODOS');
   const [searchTerm, setSearchTerm] = useState('');
 
-  // Estados del modal de creación
+  // Estados del modal de creación (todos los envíos entre sedes son traslados definitivos)
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [tipoMovimiento, setTipoMovimiento] = useState<'TRASLADO' | 'PRESTAMO'>('PRESTAMO');
   const [selectedProductoId, setSelectedProductoId] = useState<number>(productos[0]?.id || 0);
   const [sedeOrigenId, setSedeOrigenId] = useState<number>(activeBranches[0]?.id || 1);
   const [sedeDestinoId, setSedeDestinoId] = useState<number>(
@@ -79,13 +78,13 @@ export const InventoryTransfersView: React.FC<InventoryTransfersViewProps> = ({
       : activeBranches[1]?.id || (activeBranches[0]?.id ? activeBranches[0]?.id + 1 : 2)
   );
   const [cantidad, setCantidad] = useState<number>(1);
-  const [motivo, setMotivo] = useState<string>('');
-  const [observaciones, setObservaciones] = useState<string>('');
+  const [motivoObservaciones, setMotivoObservaciones] = useState<string>('');
 
-  // Series disponibles si el producto seleccionado requiere series físicas
-  const [seriesDisponibles, setSeriesDisponibles] = useState<SerieDisponible[]>([]);
-  const [seriesSeleccionadas, setSeriesSeleccionadas] = useState<string[]>([]);
-  const [loadingSeries, setLoadingSeries] = useState(false);
+  // Modal de Despacho: Sede Origen selecciona los números de serie físicos a enviar
+  const [dispatchingMov, setDispatchingMov] = useState<MovimientoInventario | null>(null);
+  const [dispatchSeriesDisponibles, setDispatchSeriesDisponibles] = useState<SerieDisponible[]>([]);
+  const [dispatchSeriesSeleccionadas, setDispatchSeriesSeleccionadas] = useState<string[]>([]);
+  const [loadingDispatchSeries, setLoadingDispatchSeries] = useState(false);
   const [actionInProgress, setActionInProgress] = useState<number | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -150,16 +149,14 @@ export const InventoryTransfersView: React.FC<InventoryTransfersViewProps> = ({
     return () => clearInterval(interval);
   }, [onRefreshMovimientos]);
 
-  // Prellenar modal cuando se solicita préstamo directo desde el POS
+  // Prellenar modal cuando se solicita traslado directo desde el POS
   useEffect(() => {
     if (!prefillRequest) return;
-    setTipoMovimiento(prefillRequest.tipo || 'PRESTAMO');
     setSelectedProductoId(prefillRequest.productoId);
     setSedeOrigenId(prefillRequest.sedeOrigenId);
     setSedeDestinoId(prefillRequest.sedeDestinoId);
     setCantidad(prefillRequest.cantidad || 1);
-    setMotivo(prefillRequest.motivo || 'Préstamo solicitado desde Punto de Venta (POS)');
-    setSeriesSeleccionadas([]);
+    setMotivoObservaciones(prefillRequest.motivo || 'Traslado solicitado desde Punto de Venta (POS)');
     setIsModalOpen(true);
     onClearPrefill?.();
   }, [prefillRequest]);
@@ -181,57 +178,7 @@ export const InventoryTransfersView: React.FC<InventoryTransfersViewProps> = ({
 
   const stockDisponibleEnOrigen = getBranchStock(selectedProd, sedeOrigenId);
 
-  // Cargar series disponibles cuando cambia el producto o la sede de origen
-  useEffect(() => {
-    if (!isModalOpen || !selectedProd?.requiereSerie) {
-      setSeriesDisponibles([]);
-      setSeriesSeleccionadas([]);
-      return;
-    }
-
-    let isMounted = true;
-    setLoadingSeries(true);
-    transferService
-      .getSeriesDisponibles(selectedProductoId, sedeOrigenId)
-      .then((res) => {
-        if (!isMounted) return;
-        setLoadingSeries(false);
-        if (res.success && res.series) {
-          setSeriesDisponibles(res.series);
-          // Si la cantidad actual supera las series disponibles, ajustar
-          if (seriesSeleccionadas.length > res.series.length) {
-            setSeriesSeleccionadas(res.series.slice(0, 1).map((s) => s.numeroSerie));
-          }
-        } else {
-          setSeriesDisponibles([]);
-          setSeriesSeleccionadas([]);
-        }
-      })
-      .catch(() => {
-        if (isMounted) setLoadingSeries(false);
-      });
-
-    return () => {
-      isMounted = false;
-    };
-  }, [isModalOpen, selectedProductoId, sedeOrigenId, selectedProd?.requiereSerie]);
-
-  // Manejo de selección/deselección de serie
-  const toggleSerieSelection = (sn: string) => {
-    setSeriesSeleccionadas((prev) => {
-      const exists = prev.includes(sn);
-      let updated: string[];
-      if (exists) {
-        updated = prev.filter((s) => s !== sn);
-      } else {
-        updated = [...prev, sn];
-      }
-      setCantidad(Math.max(1, updated.length));
-      return updated;
-    });
-  };
-
-  // Enviar formulario
+  // Enviar solicitud (sin selección de series: la sede origen las asignará al despachar)
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
@@ -255,45 +202,109 @@ export const InventoryTransfersView: React.FC<InventoryTransfersViewProps> = ({
       return;
     }
 
-    if (selectedProd.requiereSerie && seriesSeleccionadas.length !== cantidad) {
-      onShowToast('Series requeridas', `Debe seleccionar exactamente ${cantidad} número(s) de serie. (Seleccionadas: ${seriesSeleccionadas.length}).`, 'warning');
-      return;
-    }
-
     const payload = {
-      tipo: tipoMovimiento,
+      tipo: 'TRASLADO' as const,
       productoId: selectedProd.id,
       sedeOrigenId,
       sedeDestinoId,
       cantidad,
-      series: selectedProd.requiereSerie ? seriesSeleccionadas : undefined,
       solicitadoPor: currentUserName,
-      motivo: motivo.trim() || (tipoMovimiento === 'PRESTAMO' ? 'Préstamo operativo entre sedes' : 'Traslado de reposición de inventario'),
-      observaciones: observaciones.trim() || undefined,
+      motivo: motivoObservaciones.trim() || 'Traslado definitivo entre sedes',
     };
 
     await onSaveMovimiento(payload);
     setIsModalOpen(false);
     // Resetear formulario
-    setMotivo('');
-    setObservaciones('');
-    setSeriesSeleccionadas([]);
+    setMotivoObservaciones('');
     setCantidad(1);
   };
 
-  // Cambio de estado
-  const handleCambiarEstado = async (movimientoId: number, nuevoEstado: EstadoMovimientoInventario) => {
+  // Cambio de estado simple (Aprobar, Rechazar, Recibir en Destino)
+  const handleCambiarEstado = async (
+    movimientoId: number,
+    nuevoEstado: EstadoMovimientoInventario,
+    series?: string[]
+  ) => {
     setActionInProgress(movimientoId);
-    await onUpdateMovimiento(movimientoId, nuevoEstado);
+    const result = await onUpdateMovimiento(movimientoId, nuevoEstado, series);
     setActionInProgress(null);
+    return result;
+  };
+
+  // Abrir flujo de Despacho desde Sede Origen: verifica si hay series físicas por asignar
+  const handleOpenDispatch = async (mov: MovimientoInventario) => {
+    setDispatchingMov(mov);
+    setDispatchSeriesSeleccionadas(mov.series && mov.series.length > 0 ? [...mov.series] : []);
+    setDispatchSeriesDisponibles([]);
+    setLoadingDispatchSeries(true);
+
+    try {
+      const res = await transferService.getSeriesDisponibles(mov.productoId, mov.sedeOrigenId);
+      setLoadingDispatchSeries(false);
+      if (res.success && res.series && res.series.length > 0) {
+        setDispatchSeriesDisponibles(res.series);
+      } else {
+        // Si el producto no tiene series físicas registradas y no requiere serie, despachar directo
+        const prod = productos.find((p) => p.id === mov.productoId);
+        if (!prod?.requiereSerie) {
+          setDispatchingMov(null);
+          await handleCambiarEstado(mov.id, 'EN_TRANSITO');
+        }
+      }
+    } catch {
+      setLoadingDispatchSeries(false);
+    }
+  };
+
+  const toggleDispatchSerie = (sn: string) => {
+    if (!dispatchingMov) return;
+    setDispatchSeriesSeleccionadas((prev) => {
+      if (prev.includes(sn)) {
+        return prev.filter((s) => s !== sn);
+      }
+      if (prev.length >= dispatchingMov.cantidad) {
+        onShowToast(
+          'Límite alcanzado',
+          `Solo debes seleccionar ${dispatchingMov.cantidad} número(s) de serie para este traslado.`,
+          'info'
+        );
+        return prev;
+      }
+      return [...prev, sn];
+    });
+  };
+
+  const handleConfirmDispatch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!dispatchingMov) return;
+
+    if (dispatchSeriesDisponibles.length > 0 && dispatchSeriesSeleccionadas.length !== dispatchingMov.cantidad) {
+      onShowToast(
+        'Series incompletas',
+        `Debes seleccionar exactamente ${dispatchingMov.cantidad} número(s) de serie físicos para despachar. (Seleccionadas: ${dispatchSeriesSeleccionadas.length}).`,
+        'warning'
+      );
+      return;
+    }
+
+    const ok = await handleCambiarEstado(
+      dispatchingMov.id,
+      'EN_TRANSITO',
+      dispatchSeriesSeleccionadas.length > 0 ? dispatchSeriesSeleccionadas : undefined
+    );
+    if (ok !== false) {
+      setDispatchingMov(null);
+      setDispatchSeriesDisponibles([]);
+      setDispatchSeriesSeleccionadas([]);
+    }
   };
 
   // Filtrado de movimientos (ya acotados a la sede cuando corresponde)
   const filteredMovimientos = scopedMovimientos.filter((m) => {
     // Filtro por tab
-    if (filterTab === 'PRESTAMO' && m.tipo !== 'PRESTAMO') return false;
-    if (filterTab === 'TRASLADO' && m.tipo !== 'TRASLADO') return false;
-    if (filterTab === 'PENDIENTES' && ['RECIBIDO', 'DEVUELTO', 'CANCELADO'].includes(m.estado)) return false;
+    if (filterTab === 'PENDIENTES' && !['SOLICITADO', 'APROBADO'].includes(m.estado)) return false;
+    if (filterTab === 'EN_TRANSITO' && m.estado !== 'EN_TRANSITO') return false;
+    if (filterTab === 'COMPLETADOS' && m.estado !== 'RECIBIDO') return false;
 
     // Filtro por búsqueda
     if (searchTerm.trim()) {
@@ -311,10 +322,10 @@ export const InventoryTransfersView: React.FC<InventoryTransfersViewProps> = ({
   });
 
   // Métricas
-  const totalPrestamosActivos = scopedMovimientos.filter((m) => m.tipo === 'PRESTAMO' && m.estado === 'RECIBIDO').length;
-  const totalEnTransito = scopedMovimientos.filter((m) => m.estado === 'EN_TRANSITO').length;
-  const totalDevueltos = scopedMovimientos.filter((m) => m.estado === 'DEVUELTO').length;
   const totalPendientesAprobacion = scopedMovimientos.filter((m) => m.estado === 'SOLICITADO').length;
+  const totalPorDespachar = scopedMovimientos.filter((m) => m.estado === 'APROBADO').length;
+  const totalEnTransito = scopedMovimientos.filter((m) => m.estado === 'EN_TRANSITO').length;
+  const totalCompletados = scopedMovimientos.filter((m) => m.estado === 'RECIBIDO').length;
 
   const pendingMyOriginActions = scopedMovimientos.filter(
     (m) => (m.estado === 'SOLICITADO' || m.estado === 'APROBADO') && canActOrigin(m)
@@ -336,10 +347,10 @@ export const InventoryTransfersView: React.FC<InventoryTransfersViewProps> = ({
               </span>
             </div>
             <h1 className="mt-1 text-2xl font-black tracking-tight text-[#0B1C30]">
-              Movimientos y Préstamos entre Sedes
+              Traslados de Inventario entre Sedes
             </h1>
             <p className="mt-1 text-xs text-slate-500">
-              Control integral de traslados definitivos y préstamos temporales de laptops y accesorios entre Chiclayo y Lambayeque.
+              Transferencia definitiva de productos y equipos entre sucursales. Al confirmarse la recepción, el stock pasa automáticamente al almacén destino.
             </p>
           </div>
 
@@ -371,7 +382,7 @@ export const InventoryTransfersView: React.FC<InventoryTransfersViewProps> = ({
               className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#00346F] px-5 py-2.5 text-xs font-bold text-white shadow-md shadow-blue-900/10 transition-all hover:bg-[#002652] active:scale-95"
             >
               <Plus className="h-4 w-4" />
-              Nuevo Traslado o Préstamo
+              Nuevo Traslado entre Sedes
             </button>
           </div>
         </div>
@@ -408,13 +419,24 @@ export const InventoryTransfersView: React.FC<InventoryTransfersViewProps> = ({
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
           <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Préstamos Activos</span>
+              <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Por Aprobar</span>
               <div className="rounded-lg bg-amber-50 p-2 text-amber-600">
-                <RotateCcw className="h-4 w-4" />
+                <Clock3 className="h-4 w-4" />
               </div>
             </div>
-            <div className="mt-2 text-2xl font-black text-[#0B1C30]">{totalPrestamosActivos}</div>
-            <p className="text-[10px] text-slate-400 mt-0.5">Equipos prestados entre sedes</p>
+            <div className="mt-2 text-2xl font-black text-amber-700">{totalPendientesAprobacion}</div>
+            <p className="text-[10px] text-slate-400 mt-0.5">Solicitudes esperando aprobación</p>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Por Despachar</span>
+              <div className="rounded-lg bg-blue-50 p-2 text-blue-600">
+                <Package className="h-4 w-4" />
+              </div>
+            </div>
+            <div className="mt-2 text-2xl font-black text-blue-700">{totalPorDespachar}</div>
+            <p className="text-[10px] text-slate-400 mt-0.5">Aprobados para asignar series y enviar</p>
           </div>
 
           <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs">
@@ -430,24 +452,13 @@ export const InventoryTransfersView: React.FC<InventoryTransfersViewProps> = ({
 
           <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Por Aprobar</span>
-              <div className="rounded-lg bg-blue-50 p-2 text-blue-600">
-                <Clock3 className="h-4 w-4" />
-              </div>
-            </div>
-            <div className="mt-2 text-2xl font-black text-blue-700">{totalPendientesAprobacion}</div>
-            <p className="text-[10px] text-slate-400 mt-0.5">Solicitudes iniciales abiertas</p>
-          </div>
-
-          <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Préstamos Devueltos</span>
+              <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Completados</span>
               <div className="rounded-lg bg-emerald-50 p-2 text-emerald-600">
                 <CheckCircle2 className="h-4 w-4" />
               </div>
             </div>
-            <div className="mt-2 text-2xl font-black text-emerald-700">{totalDevueltos}</div>
-            <p className="text-[10px] text-slate-400 mt-0.5">Retornados con éxito al origen</p>
+            <div className="mt-2 text-2xl font-black text-emerald-700">{totalCompletados}</div>
+            <p className="text-[10px] text-slate-400 mt-0.5">Transferidos definitivamente a destino</p>
           </div>
         </div>
 
@@ -466,26 +477,6 @@ export const InventoryTransfersView: React.FC<InventoryTransfersViewProps> = ({
               Todos ({scopedMovimientos.length})
             </button>
             <button
-              onClick={() => setFilterTab('PRESTAMO')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${
-                filterTab === 'PRESTAMO'
-                  ? 'bg-purple-700 text-white shadow-xs'
-                  : 'text-purple-700 hover:bg-purple-50'
-              }`}
-            >
-              🤝 Préstamos entre Sedes ({scopedMovimientos.filter((m) => m.tipo === 'PRESTAMO').length})
-            </button>
-            <button
-              onClick={() => setFilterTab('TRASLADO')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${
-                filterTab === 'TRASLADO'
-                  ? 'bg-blue-700 text-white shadow-xs'
-                  : 'text-blue-700 hover:bg-blue-50'
-              }`}
-            >
-              🚚 Traslados Definitivos ({scopedMovimientos.filter((m) => m.tipo === 'TRASLADO').length})
-            </button>
-            <button
               onClick={() => setFilterTab('PENDIENTES')}
               className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${
                 filterTab === 'PENDIENTES'
@@ -493,7 +484,27 @@ export const InventoryTransfersView: React.FC<InventoryTransfersViewProps> = ({
                   : 'text-amber-700 hover:bg-amber-50'
               }`}
             >
-              ⏳ En Proceso / Pendientes ({scopedMovimientos.filter((m) => !['RECIBIDO', 'DEVUELTO', 'CANCELADO'].includes(m.estado)).length})
+              ⏳ Por Aprobar / Despachar ({totalPendientesAprobacion + totalPorDespachar})
+            </button>
+            <button
+              onClick={() => setFilterTab('EN_TRANSITO')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${
+                filterTab === 'EN_TRANSITO'
+                  ? 'bg-purple-700 text-white shadow-xs'
+                  : 'text-purple-700 hover:bg-purple-50'
+              }`}
+            >
+              🚚 En Tránsito ({totalEnTransito})
+            </button>
+            <button
+              onClick={() => setFilterTab('COMPLETADOS')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${
+                filterTab === 'COMPLETADOS'
+                  ? 'bg-emerald-600 text-white shadow-xs'
+                  : 'text-emerald-700 hover:bg-emerald-50'
+              }`}
+            >
+              ✅ Completados ({totalCompletados})
             </button>
           </div>
 
@@ -553,15 +564,9 @@ export const InventoryTransfersView: React.FC<InventoryTransfersViewProps> = ({
                         <td className="px-5 py-4 align-top">
                           <div className="font-mono text-[11px] font-bold text-slate-800">{m.codigo || `MOV-#${m.id}`}</div>
                           <div className="mt-1">
-                            {esPrestamo ? (
-                              <span className="inline-flex items-center gap-1 rounded-md bg-purple-100 px-2 py-0.5 text-[10px] font-bold text-purple-800 border border-purple-200">
-                                🤝 PRÉSTAMO
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 rounded-md bg-blue-100 px-2 py-0.5 text-[10px] font-bold text-[#00346F] border border-blue-200">
-                                🚚 TRASLADO
-                              </span>
-                            )}
+                            <span className="inline-flex items-center gap-1 rounded-md bg-blue-100 px-2 py-0.5 text-[10px] font-bold text-[#00346F] border border-blue-200">
+                              🚚 TRASLADO DEFINITIVO
+                            </span>
                           </div>
                           {m.motivo && (
                             <p className="mt-1.5 text-[10px] text-slate-400 italic line-clamp-1" title={m.motivo}>
@@ -667,13 +672,13 @@ export const InventoryTransfersView: React.FC<InventoryTransfersViewProps> = ({
                               </span>
                             )}
 
-                            {/* Estado APROBADO -> Despachar (Sede Origen / Almacén / Admin) */}
+                            {/* Estado APROBADO -> Despachar con asignación de series (Sede Origen / Almacén / Admin) */}
                             {m.estado === 'APROBADO' && canActOrigin(m) && (
                               <button
                                 type="button"
                                 disabled={isProcessing}
-                                onClick={() => handleCambiarEstado(m.id, 'EN_TRANSITO')}
-                                className="inline-flex items-center gap-1 rounded-lg bg-purple-600 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-purple-700 transition-colors"
+                                onClick={() => handleOpenDispatch(m)}
+                                className="inline-flex items-center gap-1 rounded-lg bg-purple-600 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-purple-700 transition-colors cursor-pointer"
                               >
                                 <Truck className="h-3 w-3" /> Despachar
                               </button>
@@ -690,7 +695,7 @@ export const InventoryTransfersView: React.FC<InventoryTransfersViewProps> = ({
                                 type="button"
                                 disabled={isProcessing}
                                 onClick={() => handleCambiarEstado(m.id, 'RECIBIDO')}
-                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-emerald-700 transition-colors shadow-xs"
+                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-emerald-700 transition-colors shadow-xs cursor-pointer"
                               >
                                 <Check className="h-3 w-3" /> Recibir en Destino
                               </button>
@@ -701,25 +706,12 @@ export const InventoryTransfersView: React.FC<InventoryTransfersViewProps> = ({
                               </span>
                             )}
 
-                            {/* Estado RECIBIDO y es PRESTAMO -> Devolver Préstamo a Origen */}
-                            {m.estado === 'RECIBIDO' && esPrestamo && canActReturn(m) && (
-                              <button
-                                type="button"
-                                disabled={isProcessing}
-                                onClick={() => handleCambiarEstado(m.id, 'DEVUELTO')}
-                                className="inline-flex items-center gap-1 rounded-lg bg-teal-600 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-teal-700 transition-colors shadow-xs"
-                                title="Devolver este equipo prestado a la sede de origen"
-                              >
-                                <RotateCcw className="h-3 w-3" /> Devolver Préstamo
-                              </button>
-                            )}
-
-                            {m.estado === 'RECIBIDO' && !esPrestamo && (
-                              <span className="text-[10px] font-medium text-emerald-600">Completado</span>
+                            {m.estado === 'RECIBIDO' && (
+                              <span className="text-[10px] font-semibold text-emerald-700">Completado</span>
                             )}
 
                             {m.estado === 'DEVUELTO' && (
-                              <span className="text-[10px] font-medium text-teal-600">Devolución cerrada</span>
+                              <span className="text-[10px] font-medium text-teal-600">Cerrado</span>
                             )}
 
                             {m.estado === 'CANCELADO' && (
@@ -737,7 +729,7 @@ export const InventoryTransfersView: React.FC<InventoryTransfersViewProps> = ({
         </div>
       </div>
 
-      {/* ──────────────── MODAL CREAR TRASLADO O PRÉSTAMO ──────────────── */}
+      {/* ──────────────── MODAL CREAR TRASLADO DEFINITIVO ENTRE SEDES ──────────────── */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
           <div className="w-full max-w-xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl animate-in fade-in zoom-in-95 duration-150">
@@ -749,17 +741,17 @@ export const InventoryTransfersView: React.FC<InventoryTransfersViewProps> = ({
                 </div>
                 <div>
                   <h2 className="text-sm font-black text-[#0B1C30]">
-                    Nuevo Movimiento de Inventario
+                    Solicitar Traslado Definitivo entre Sedes
                   </h2>
                   <p className="text-[11px] text-slate-500">
-                    Transfiere o presta productos y laptops entre sucursales autorizadas
+                    La sede origen verificará el pedido y asignará los números de serie al despachar
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setIsModalOpen(false)}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-200 hover:text-slate-600 transition-colors"
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-200 hover:text-slate-600 transition-colors cursor-pointer"
               >
                 <XCircle className="h-5 w-5" />
               </button>
@@ -767,60 +759,17 @@ export const InventoryTransfersView: React.FC<InventoryTransfersViewProps> = ({
 
             {/* Formulario */}
             <form onSubmit={handleSubmit} className="space-y-4 p-6 text-xs max-h-[80vh] overflow-y-auto">
-              {/* Selector de Modalidad: TRASLADO vs PRÉSTAMO */}
-              <div>
-                <label className="block font-bold text-slate-700 mb-1.5">
-                  Modalidad de Movimiento
-                </label>
-                <div className="grid grid-cols-2 gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setTipoMovimiento('PRESTAMO')}
-                    className={`flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition-all ${
-                      tipoMovimiento === 'PRESTAMO'
-                        ? 'border-purple-600 bg-purple-50/60 ring-2 ring-purple-100'
-                        : 'border-slate-200 hover:bg-slate-50'
-                    }`}
-                  >
-                    <span className="font-bold text-purple-900 flex items-center gap-1.5">
-                      🤝 Préstamo Temporal
-                    </span>
-                    <span className="text-[10px] text-slate-500">
-                      Sede solicita un producto prestado con posibilidad de devolución posterior a su origen.
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setTipoMovimiento('TRASLADO')}
-                    className={`flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition-all ${
-                      tipoMovimiento === 'TRASLADO'
-                        ? 'border-[#00346F] bg-blue-50/60 ring-2 ring-blue-100'
-                        : 'border-slate-200 hover:bg-slate-50'
-                    }`}
-                  >
-                    <span className="font-bold text-[#00346F] flex items-center gap-1.5">
-                      🚚 Traslado Definitivo
-                    </span>
-                    <span className="text-[10px] text-slate-500">
-                      Reabastecimiento permanente de stock que se transfiere sin retorno previsto.
-                    </span>
-                  </button>
-                </div>
-              </div>
-
               {/* Sedes Origen y Destino */}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">
-                    Sede Origen (De donde sale)
+                    Sede Origen (Quien envía)
                   </label>
                   <select
                     value={sedeOrigenId}
                     onChange={(e) => {
                       const newId = Number(e.target.value);
                       setSedeOrigenId(newId);
-                      // Si la sede destino es igual a la nueva sede origen, cambiar destino
                       if (newId === sedeDestinoId) {
                         const other = activeBranches.find((b) => b.id !== newId);
                         if (other) setSedeDestinoId(other.id);
@@ -838,7 +787,7 @@ export const InventoryTransfersView: React.FC<InventoryTransfersViewProps> = ({
 
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">
-                    Sede Destino (A donde va)
+                    Sede Destino (Quien recibe)
                   </label>
                   <select
                     value={sedeDestinoId}
@@ -856,23 +805,27 @@ export const InventoryTransfersView: React.FC<InventoryTransfersViewProps> = ({
                 </div>
               </div>
 
-              {/* Selector de Producto */}
+              {/* Selector de Producto + Indicador de Stock (Sin selección de series) */}
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="font-bold text-slate-700">Producto a Mover</label>
-                  <span className="text-[11px] font-semibold text-slate-500">
-                    Stock en Sede Origen:{' '}
-                    <strong className={stockDisponibleEnOrigen > 0 ? 'text-emerald-600' : 'text-rose-600'}>
-                      {stockDisponibleEnOrigen} und.
-                    </strong>
-                  </span>
+                  <label className="font-bold text-slate-700">Producto a Solicitar</label>
+                  {stockDisponibleEnOrigen > 0 ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
+                      <CheckCircle2 className="h-3 w-3" />
+                      Con stock disponible ({stockDisponibleEnOrigen} und.)
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 border border-rose-200 px-2.5 py-0.5 text-[11px] font-bold text-rose-700">
+                      <XCircle className="h-3 w-3" />
+                      Sin stock en sede origen
+                    </span>
+                  )}
                 </div>
                 <select
                   value={selectedProductoId}
                   onChange={(e) => {
                     const newId = Number(e.target.value);
                     setSelectedProductoId(newId);
-                    setSeriesSeleccionadas([]);
                     setCantidad(1);
                   }}
                   className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 outline-none focus:border-[#00346F] focus:ring-1 focus:ring-blue-100"
@@ -883,107 +836,40 @@ export const InventoryTransfersView: React.FC<InventoryTransfersViewProps> = ({
                       const st = getBranchStock(p, sedeOrigenId);
                       return (
                         <option key={p.id} value={p.id}>
-                          {p.codigo} - {p.nombre} (Disp: {st})
+                          {p.codigo} - {p.nombre} ({st > 0 ? `Con stock: ${st}` : 'Sin stock'})
                         </option>
                       );
                     })}
                 </select>
               </div>
 
-              {/* Si el producto requiere Serie Física (Laptops, componentes) */}
-              {selectedProd?.requiereSerie && (
-                <div className="rounded-xl border border-blue-200 bg-blue-50/40 p-3.5 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-blue-900 flex items-center gap-1.5">
-                      <Laptop className="h-4 w-4 text-blue-700" />
-                      Selección de Números de Serie Físicos
-                    </span>
-                    <span className="text-[10px] font-medium text-blue-700">
-                      {seriesSeleccionadas.length} seleccionada(s)
-                    </span>
-                  </div>
-
-                  {loadingSeries ? (
-                    <div className="py-3 text-center text-slate-400">Cargando números de serie disponibles...</div>
-                  ) : seriesDisponibles.length === 0 ? (
-                    <div className="rounded-lg bg-amber-50 p-2.5 text-[11px] text-amber-700 border border-amber-200">
-                      No hay números de serie disponibles en esta sede de origen.
-                    </div>
-                  ) : (
-                    <div className="max-h-36 overflow-y-auto space-y-1.5 pr-1">
-                      {seriesDisponibles.map((serie) => {
-                        const isSelected = seriesSeleccionadas.includes(serie.numeroSerie);
-                        return (
-                          <div
-                            key={serie.id}
-                            onClick={() => toggleSerieSelection(serie.numeroSerie)}
-                            className={`flex items-center justify-between p-2 rounded-lg cursor-pointer border transition-all ${
-                              isSelected
-                                ? 'bg-white border-[#00346F] text-[#00346F] font-bold shadow-xs'
-                                : 'bg-white/80 border-slate-200 text-slate-600 hover:bg-white'
-                            }`}
-                          >
-                            <div className="flex items-center gap-2">
-                              <input
-                                type="checkbox"
-                                checked={isSelected}
-                                onChange={() => {}}
-                                className="rounded text-[#00346F] focus:ring-0"
-                              />
-                              <span className="font-mono text-xs">{serie.numeroSerie}</span>
-                            </div>
-                            <span className="text-[10px] text-slate-400">{serie.condicion || 'DISPONIBLE'}</span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Cantidad si NO requiere serie */}
-              {!selectedProd?.requiereSerie && (
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">Cantidad de Unidades</label>
-                  <input
-                    type="number"
-                    min="1"
-                    max={stockDisponibleEnOrigen || 1}
-                    value={cantidad}
-                    onChange={(e) => setCantidad(Number(e.target.value))}
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold outline-none focus:border-[#00346F]"
-                  />
-                </div>
-              )}
-
-              {/* Motivo del Préstamo o Traslado */}
+              {/* Cantidad de Unidades */}
               <div>
-                <label className="block font-bold text-slate-700 mb-1">
-                  Motivo o Justificación <span className="font-normal text-slate-400">(Opcional)</span>
-                </label>
+                <label className="block font-bold text-slate-700 mb-1">Cantidad de Unidades</label>
                 <input
-                  type="text"
-                  value={motivo}
-                  onChange={(e) => setMotivo(e.target.value)}
-                  placeholder={
-                    tipoMovimiento === 'PRESTAMO'
-                      ? 'Ej: Préstamo urgente para demostración a cliente en Lambayeque'
-                      : 'Ej: Reposición semanal de inventario'
-                  }
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs outline-none focus:border-[#00346F]"
+                  type="number"
+                  min="1"
+                  max={stockDisponibleEnOrigen || 1}
+                  value={cantidad}
+                  onChange={(e) => setCantidad(Math.max(1, Number(e.target.value)))}
+                  disabled={stockDisponibleEnOrigen < 1}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold outline-none focus:border-[#00346F] disabled:bg-slate-100"
                 />
+                <p className="mt-1 text-[10px] text-slate-400">
+                  La sede origen seleccionará los números de serie exactos al aprobar y despachar el envío.
+                </p>
               </div>
 
-              {/* Observaciones */}
+              {/* Campo único: Motivo / Observaciones */}
               <div>
                 <label className="block font-bold text-slate-700 mb-1">
-                  Observaciones adicionales
+                  Motivo / Observaciones <span className="font-normal text-slate-400">(Opcional)</span>
                 </label>
                 <textarea
                   rows={2}
-                  value={observaciones}
-                  onChange={(e) => setObservaciones(e.target.value)}
-                  placeholder="Detalles sobre el envío, responsable de transporte, estado del paquete, etc."
+                  value={motivoObservaciones}
+                  onChange={(e) => setMotivoObservaciones(e.target.value)}
+                  placeholder="Ej: Reposición de stock para venta en sucursal, urgencia de cliente, detalles de envío..."
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs outline-none focus:border-[#00346F]"
                 />
               </div>
@@ -993,17 +879,140 @@ export const InventoryTransfersView: React.FC<InventoryTransfersViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="rounded-xl px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 transition-colors"
+                  className="rounded-xl px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={stockDisponibleEnOrigen < 1}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#00346F] px-5 py-2 text-xs font-bold text-white hover:bg-[#002652] transition-colors shadow-sm disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#00346F] px-5 py-2 text-xs font-bold text-white hover:bg-[#002652] transition-colors shadow-sm disabled:opacity-50 cursor-pointer"
                 >
                   <Send className="h-3.5 w-3.5" />
                   Registrar Solicitud
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ──────────────── MODAL DE DESPACHO: SEDE ORIGEN ASIGNA SERIES FÍSICAS ──────────────── */}
+      {dispatchingMov && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+          <div className="w-full max-w-lg overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl animate-in fade-in zoom-in-95 duration-150">
+            <div className="flex items-center justify-between bg-gradient-to-r from-purple-700 to-indigo-700 px-6 py-4 text-white">
+              <div className="flex items-center gap-2.5">
+                <div className="rounded-xl bg-white/20 p-2">
+                  <Truck className="h-5 w-5 text-white" />
+                </div>
+                <div>
+                  <span className="text-[10px] font-black uppercase tracking-wider text-purple-200">
+                    Despacho desde {dispatchingMov.sedeOrigen}
+                  </span>
+                  <h2 className="text-sm font-black">
+                    Asignar Series Físicas ({dispatchingMov.codigo})
+                  </h2>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDispatchingMov(null)}
+                className="rounded-lg p-1 text-white/80 hover:bg-white/10 hover:text-white cursor-pointer"
+              >
+                <XCircle className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmDispatch} className="p-6 space-y-4 text-xs">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="font-black text-slate-900 text-sm">{dispatchingMov.productoNombre}</span>
+                  <span className="rounded-lg bg-[#00346F] px-2.5 py-0.5 text-[11px] font-black text-white">
+                    {dispatchingMov.cantidad} un.
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-600">
+                  Ruta: <strong>{dispatchingMov.sedeOrigen}</strong> → <strong className="text-[#00346F]">{dispatchingMov.sedeDestino}</strong>
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-purple-200 bg-purple-50/40 p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-purple-900 flex items-center gap-1.5">
+                    <Laptop className="h-4 w-4 text-purple-700" />
+                    Selecciona los Números de Serie que vas a enviar
+                  </span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-black ${
+                      dispatchSeriesSeleccionadas.length === dispatchingMov.cantidad
+                        ? 'bg-emerald-100 text-emerald-700'
+                        : 'bg-purple-100 text-purple-800'
+                    }`}
+                  >
+                    {dispatchSeriesSeleccionadas.length} / {dispatchingMov.cantidad}
+                  </span>
+                </div>
+
+                {loadingDispatchSeries ? (
+                  <div className="py-5 text-center text-slate-500">
+                    Consultando series físicas disponibles en {dispatchingMov.sedeOrigen}...
+                  </div>
+                ) : dispatchSeriesDisponibles.length === 0 ? (
+                  <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-[11px] text-amber-800">
+                    No se encontraron números de serie disponibles registrados en <strong>{dispatchingMov.sedeOrigen}</strong> para este producto.
+                  </div>
+                ) : (
+                  <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
+                    {dispatchSeriesDisponibles.map((serie) => {
+                      const isSelected = dispatchSeriesSeleccionadas.includes(serie.numeroSerie);
+                      return (
+                        <div
+                          key={serie.id}
+                          onClick={() => toggleDispatchSerie(serie.numeroSerie)}
+                          className={`flex items-center justify-between p-2.5 rounded-lg cursor-pointer border transition-all ${
+                            isSelected
+                              ? 'bg-white border-purple-600 text-purple-900 font-bold shadow-xs ring-1 ring-purple-200'
+                              : 'bg-white/80 border-slate-200 text-slate-600 hover:bg-white'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => {}}
+                              className="rounded text-purple-600 focus:ring-0"
+                            />
+                            <span className="font-mono text-xs">{serie.numeroSerie}</span>
+                          </div>
+                          <span className="text-[10px] text-slate-400">{serie.condicion || 'NUEVO'}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-4">
+                <button
+                  type="button"
+                  onClick={() => setDispatchingMov(null)}
+                  className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={
+                    loadingDispatchSeries ||
+                    actionInProgress === dispatchingMov.id ||
+                    (dispatchSeriesDisponibles.length > 0 &&
+                      dispatchSeriesSeleccionadas.length !== dispatchingMov.cantidad)
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-purple-600 px-5 py-2 text-xs font-black text-white shadow-sm hover:bg-purple-700 disabled:opacity-50 cursor-pointer"
+                >
+                  <Truck className="h-3.5 w-3.5" />
+                  Confirmar Despacho
                 </button>
               </div>
             </form>

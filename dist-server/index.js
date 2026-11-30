@@ -7057,7 +7057,7 @@ async function updateEstadoMovimiento(req, res) {
   const connection = await pool.getConnection();
   try {
     const movimientoId = Number(req.params.id);
-    const { estadoCodigo, usuarioNombre = "Administrador" } = req.body;
+    const { estadoCodigo, usuarioNombre = "Administrador", series } = req.body;
     if (isNaN(movimientoId) || !estadoCodigo) {
       res.status(400).json({ success: false, message: "ID de movimiento y estadoCodigo son requeridos." });
       return;
@@ -7232,7 +7232,35 @@ async function updateEstadoMovimiento(req, res) {
         extraUpdate = ", aprobado_por = ?, fecha_aprobacion = NOW()";
         updateParams.push(usuarioNombre);
       } else if (estadoCodigo === "EN_TRANSITO") {
-        extraUpdate = ", fecha_envio = NOW()";
+        const providedSeries = Array.isArray(series) ? series.map((s) => String(s).trim()).filter(Boolean) : [];
+        if (providedSeries.length > 0) {
+          if (providedSeries.length !== Number(mov.cantidad)) {
+            await connection.rollback();
+            res.status(400).json({
+              success: false,
+              message: `Debe seleccionar exactamente ${mov.cantidad} n\xFAmero(s) de serie para despachar. (Seleccionados: ${providedSeries.length}).`
+            });
+            return;
+          }
+          const [seriesCheck] = await connection.query(
+            `SELECT numero_serie FROM producto_unidades
+             WHERE producto_id = ? AND sucursal_id = ? AND estado_unidad_id = 1 AND numero_serie IN (?)
+             FOR UPDATE`,
+            [mov.producto_id, mov.sede_origen_id, providedSeries]
+          );
+          if (seriesCheck.length !== providedSeries.length) {
+            await connection.rollback();
+            res.status(400).json({
+              success: false,
+              message: "Una o m\xE1s series seleccionadas ya no est\xE1n disponibles en la sede origen."
+            });
+            return;
+          }
+          extraUpdate = ", series = ?, fecha_envio = NOW()";
+          updateParams.push(JSON.stringify(providedSeries));
+        } else {
+          extraUpdate = ", fecha_envio = NOW()";
+        }
       }
       updateParams.push(movimientoId);
       await connection.query(
