@@ -7994,7 +7994,7 @@ async function enviarOrdenCompraEmail(req, res) {
           <td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;text-align:right;font-size:12px;font-weight:700;">S/ ${Number(it.subtotal).toFixed(2)}</td>
         </tr>`
     ).join("");
-    const cleanObs = String(order.observaciones || "").replace(/^\[PEDIDO_SOLICITADO\]\s*/i, "").replace(/^\[RECIBIDO_ALMACEN\]\s*/i, "");
+    const cleanObs = String(order.observaciones || "").replace(/^\[PEDIDO_SOLICITADO\]\s*/i, "").replace(/^\[PEDIDO_APROBADO\]\s*/i, "").replace(/^\[RECIBIDO_ALMACEN\]\s*/i, "").replace(/\[Aprobado por:[^\]]+\]\s*/gi, "").replace(/\[Recepcionado por:[^\]]+\]\s*/gi, "").replace(/\[Doc F[í\u00ED]sico:[^\]]+\]\s*/gi, "").trim();
     const html = `
       <div style="font-family:'Segoe UI',Arial,sans-serif;max-width:640px;margin:0 auto;border:1px solid #cbd5e1;border-radius:12px;overflow:hidden;background:#ffffff;">
         <div style="background:#00346F;color:#ffffff;padding:20px 24px;">
@@ -8024,15 +8024,19 @@ async function enviarOrdenCompraEmail(req, res) {
         </div>
       </div>
     `;
-    await dispatchEmail({
+    const emailPromise = dispatchEmail({
       to: targetEmail,
-      subject: `Orden de Pedido ${order.codigo} - MG Solutions Group S.A.C.`,
-      text: `Orden de Pedido ${order.codigo} para ${order.proveedorRazonSocial} por S/ ${Number(order.total).toFixed(2)}`,
+      subject: `Solicitud / Orden de Pedido ${order.codigo} - MG Solutions Group S.A.C.`,
+      text: `Solicitud / Orden de Pedido ${order.codigo} para ${order.proveedorRazonSocial} por S/ ${Number(order.total).toFixed(2)}`,
       html
     });
+    const timeoutPromise = new Promise(
+      (_, reject) => setTimeout(() => reject(new Error("Tiempo de espera agotado al conectar con el servidor de correo.")), 12e3)
+    );
+    await Promise.race([emailPromise, timeoutPromise]);
     res.json({
       success: true,
-      message: `Orden de Pedido ${order.codigo} enviada exitosamente al correo oficial del proveedor (${targetEmail}).`
+      message: `Solicitud ${order.codigo} enviada exitosamente al correo oficial del proveedor (${targetEmail}).`
     });
   } catch (error) {
     console.error("Error al enviar orden de compra por correo:", error);

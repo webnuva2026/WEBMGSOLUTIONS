@@ -107,6 +107,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
   const [isSubmittingCompra, setIsSubmittingCompra] = useState(false);
   const [isApprovingId, setIsApprovingId] = useState<number | null>(null);
   const [sendingOrderEmailId, setSendingOrderEmailId] = useState<number | null>(null);
+  const [sentOrderEmails, setSentOrderEmails] = useState<Record<number, boolean>>({});
   const [isQueryingRuc, setIsQueryingRuc] = useState(false);
 
   // Modal de confirmación estilizado (Aprobar / Rechazar / Revertir)
@@ -627,6 +628,11 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
       setSelectedCompraDetail(confirmedCompra);
       setIsDetailModalOpen(true);
 
+      // Enviar automáticamente la solicitud al correo registrado del proveedor (sin edición)
+      if (modoOperacion === 'SOLICITADO' && confirmedCompra.proveedorEmail && saveResult.compraId) {
+        handleSendOrderEmail(confirmedCompra);
+      }
+
       // Reset form
       setCartItems([]);
       setSerieNumero('');
@@ -942,7 +948,8 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
     try {
       const res = await purchaseService.enviarOrdenCompraEmail(compra.id);
       if (res.success) {
-        onShowToast('Orden Enviada al Proveedor', res.message || 'Correo enviado al proveedor.', 'success');
+        setSentOrderEmails((prev) => ({ ...prev, [compra.id]: true }));
+        onShowToast('Solicitud Enviada al Proveedor', res.message || `Correo enviado a ${compra.proveedorEmail}.`, 'success');
       } else {
         onShowToast('Atención', res.message || 'No se pudo enviar el correo al proveedor.', 'warning');
       }
@@ -2321,7 +2328,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">Fecha de emisión: {selectedCompraDetail.fecha}</p>
                 </div>
-                <div className="text-right">
+                <div className="text-right pr-8">
                   <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">Sede Destino</p>
                   <p className="text-sm font-black text-[#00346F]">{selectedCompraDetail.sucursalDestino}</p>
                   <span
@@ -2454,8 +2461,70 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
               </div>
             </div>
 
+            {/* Envío de Solicitud al Correo Oficial del Proveedor (Bloqueado / No Editable) */}
+            <div className="mt-5 rounded-xl border border-blue-200 bg-[#F4F7FF] p-3.5 no-print">
+              <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#00346F]/10 text-[#00346F]">
+                    <Mail className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] font-bold text-slate-700">
+                        Correo registrado del proveedor
+                      </span>
+                      <span className="inline-flex items-center gap-0.5 rounded bg-slate-200/80 px-1.5 py-0.5 text-[9px] font-bold text-slate-600">
+                        <Lock className="h-2.5 w-2.5" />
+                        Fijo
+                      </span>
+                      {sentOrderEmails[selectedCompraDetail.id] && (
+                        <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                          <Check className="h-3 w-3" />
+                          Enviado
+                        </span>
+                      )}
+                    </div>
+                    {selectedCompraDetail.proveedorEmail ? (
+                      <p className="truncate font-mono text-xs font-bold text-[#00346F] select-none mt-0.5">
+                        {selectedCompraDetail.proveedorEmail}
+                      </p>
+                    ) : (
+                      <p className="text-[11px] font-medium text-amber-700 mt-0.5">
+                        Este proveedor no tiene correo registrado en el Directorio.
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {selectedCompraDetail.proveedorEmail && (
+                  <button
+                    type="button"
+                    disabled={sendingOrderEmailId === selectedCompraDetail.id}
+                    onClick={() => handleSendOrderEmail(selectedCompraDetail)}
+                    className={`inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition cursor-pointer disabled:opacity-60 ${
+                      sentOrderEmails[selectedCompraDetail.id]
+                        ? 'border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                        : 'bg-[#00346F] text-white hover:bg-[#004A99] shadow-xs'
+                    }`}
+                  >
+                    {sendingOrderEmailId === selectedCompraDetail.id ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        Enviando...
+                      </>
+                    ) : (
+                      <>
+                        <Send className="h-3.5 w-3.5" />
+                        {sentOrderEmails[selectedCompraDetail.id] ? 'Reenviar Solicitud' : 'Enviar Solicitud'}
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+            </div>
+
             {/* Modal Actions */}
-            <div className="mt-6 flex items-center justify-end gap-3 border-t border-slate-100 pt-4 no-print">
+            <div className="mt-4 flex items-center justify-end gap-3 border-t border-slate-100 pt-4 no-print">
               <button
                 type="button"
                 onClick={() => handlePrintCompraDocument(selectedCompraDetail)}
