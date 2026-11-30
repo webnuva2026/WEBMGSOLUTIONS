@@ -269,6 +269,17 @@ export async function createUser(req: AuthenticatedRequest, res: Response): Prom
         ? String(fechaVigencia).trim().slice(0, 10)
         : null;
 
+    if (cleanFechaVigencia) {
+      const todayLima = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Lima' });
+      if (cleanFechaVigencia < todayLima) {
+        res.status(400).json({
+          success: false,
+          message: 'La fecha de vigencia debe ser igual o posterior a la fecha actual (no se permiten fechas pasadas).',
+        });
+        return;
+      }
+    }
+
     // Insertar usuario
     const [result] = await pool.query<ResultSetHeader>(
       `INSERT INTO usuarios (
@@ -449,9 +460,16 @@ export async function updateUser(req: AuthenticatedRequest, res: Response): Prom
       const cleanVig = req.body.fechaVigencia && String(req.body.fechaVigencia).trim()
         ? String(req.body.fechaVigencia).trim().slice(0, 10)
         : null;
+      const todayLima = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Lima' });
+      if (cleanVig && cleanVig < todayLima) {
+        res.status(400).json({
+          success: false,
+          message: 'La fecha de vigencia debe ser igual o posterior a la fecha actual (no se permiten fechas pasadas).',
+        });
+        return;
+      }
       updates.push('fecha_vigencia = ?');
       params.push(cleanVig);
-      const todayLima = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Lima' });
       if (!cleanVig || cleanVig >= todayLima) {
         updates.push('solicitud_renovacion = 0', 'fecha_solicitud_renovacion = NULL', 'motivo_renovacion = NULL');
       }

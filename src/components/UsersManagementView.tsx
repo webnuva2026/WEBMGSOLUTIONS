@@ -142,6 +142,9 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
   const [renewalNewDate, setRenewalNewDate] = useState<string>('');
   const [renewalLoading, setRenewalLoading] = useState(false);
 
+  const getTodayLima = (): string =>
+    new Date().toLocaleDateString('en-CA', { timeZone: 'America/Lima' });
+
   const addMonthsFromToday = (months: number): string => {
     const d = new Date();
     d.setMonth(d.getMonth() + months);
@@ -358,6 +361,17 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
 
   const handleExecuteRenewal = async (accion: 'RENOVAR' | 'RECHAZAR') => {
     if (!renewalModalUser) return;
+    if (accion === 'RENOVAR' && renewalNewDate.trim()) {
+      const todayLima = getTodayLima();
+      if (renewalNewDate.trim() < todayLima) {
+        onShowToast(
+          'Fecha de vigencia inválida',
+          'La nueva fecha de vigencia debe ser igual o posterior a hoy.',
+          'warning'
+        );
+        return;
+      }
+    }
     setRenewalLoading(true);
     try {
       const res = await userService.gestionarRenovacion(renewalModalUser.id, {
@@ -473,6 +487,18 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
     if (userForm.tipoDocumento === 'RUC' && userForm.numeroDocumento && userForm.numeroDocumento.trim().length !== 11) {
       onShowToast('RUC incompleto', 'El RUC debe contener exactamente 11 dígitos.', 'warning');
       return;
+    }
+
+    if (userForm.rol !== 'SUPERADMIN' && userForm.fechaVigencia.trim()) {
+      const todayLima = getTodayLima();
+      if (userForm.fechaVigencia.trim() < todayLima) {
+        onShowToast(
+          'Fecha de vigencia inválida',
+          'La fecha de vigencia debe ser igual o posterior a la fecha actual (no se permiten fechas pasadas).',
+          'warning'
+        );
+        return;
+      }
     }
 
     // Validación preventiva en cliente: evitar DNI duplicado entre usuarios
@@ -1493,6 +1519,7 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                   </div>
                   <input
                     type="date"
+                    min={getTodayLima()}
                     disabled={userForm.rol === 'SUPERADMIN'}
                     value={userForm.rol === 'SUPERADMIN' ? '' : userForm.fechaVigencia}
                     onChange={(e) => setUserForm({ ...userForm, fechaVigencia: e.target.value })}
@@ -1815,6 +1842,7 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                 </div>
                 <input
                   type="date"
+                  min={getTodayLima()}
                   value={renewalNewDate}
                   onChange={(e) => setRenewalNewDate(e.target.value)}
                   className="w-full p-2.5 bg-white border border-slate-300 rounded-xl font-bold text-slate-800 focus:outline-none focus:border-[#00346F]"
