@@ -58,9 +58,14 @@ const MODULE_METADATA: Record<string, ModuleMeta> = {
     badge: 'Atención al Cliente',
   },
   'panel-almacen': {
-    title: 'Almacén & Inventario',
-    subtitle: 'Control de existencias por sede, series físicas y reposiciones',
+    title: 'Almacén & Recepción',
+    subtitle: 'Verificación física de pedidos, control de existencias por sede y series',
     icon: Boxes,
+  },
+  compras: {
+    title: 'Pedidos & Proveedores',
+    subtitle: 'Emisión de órdenes de compra a proveedores, envío por correo y directorio',
+    icon: Truck,
   },
   taller: {
     title: 'Servicio Técnico & Taller',
@@ -109,11 +114,6 @@ const MODULE_METADATA: Record<string, ModuleMeta> = {
     title: 'Directorio de Clientes',
     subtitle: 'Padrón de clientes con validación automática RENIEC / SUNAT',
     icon: Users,
-  },
-  compras: {
-    title: 'Compras & Proveedores',
-    subtitle: 'Registro de facturas, abastecimiento y cuentas de proveedores',
-    icon: Truck,
   },
   caja: {
     title: 'Caja & Finanzas',

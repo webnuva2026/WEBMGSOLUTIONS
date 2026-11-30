@@ -42,10 +42,10 @@ export const SideNavBar: React.FC<SideNavBarProps> = ({
     dashboard: { label: 'Dashboard Operativo', icon: <LayoutDashboard className="w-5 h-5 shrink-0" strokeWidth={1.75} /> },
     ventas: { label: 'Punto de Venta (POS)', icon: <Receipt className="w-5 h-5 shrink-0" strokeWidth={1.75} /> },
     caja: { label: 'Caja & Finanzas', icon: <DollarSign className="w-5 h-5 shrink-0" strokeWidth={1.75} /> },
-    compras: { label: 'Compras & Proveedores', icon: <Truck className="w-5 h-5 shrink-0" strokeWidth={1.75} /> },
+    compras: { label: 'Pedidos & Proveedores', icon: <Truck className="w-5 h-5 shrink-0" strokeWidth={1.75} /> },
     'panel-recepcion': { label: 'Panel de recepción', icon: <ClipboardList className="w-5 h-5 shrink-0" strokeWidth={1.75} /> },
     'panel-almacen': {
-      label: currentUser.rol === 'TECNICO' ? 'Consultar inventario' : 'Almacén, Pedidos & Proveedores',
+      label: currentUser.rol === 'TECNICO' ? 'Consultar inventario' : 'Almacén & Recepción',
       icon: <Boxes className="w-5 h-5 shrink-0" strokeWidth={1.75} />,
     },
     taller: {
@@ -55,7 +55,7 @@ export const SideNavBar: React.FC<SideNavBarProps> = ({
     equipos: { label: 'Equipos de Clientes', icon: <Laptop className="w-5 h-5 shrink-0" strokeWidth={1.75} /> },
     clientes: { label: 'Directorio de Clientes', icon: <Users className="w-5 h-5 shrink-0" strokeWidth={1.75} /> },
     productos: {
-      label: currentUser.rol === 'TECNICO' ? 'Consultar inventario' : 'Almacén, Pedidos & Proveedores',
+      label: currentUser.rol === 'TECNICO' ? 'Consultar inventario' : 'Almacén & Recepción',
       icon: <Boxes className="w-5 h-5 shrink-0" strokeWidth={1.75} />,
     },
     movimientos: { label: 'Movimientos entre sedes', icon: <ArrowLeftRight className="w-5 h-5 shrink-0" strokeWidth={1.75} /> },
@@ -93,7 +93,7 @@ export const SideNavBar: React.FC<SideNavBarProps> = ({
     const info = moduleLabels[effectiveId] || { label: effectiveId, icon: <Package className="w-5 h-5 shrink-0" strokeWidth={1.75} /> };
     const isActive =
       activeView === effectiveId ||
-      (effectiveId === 'panel-almacen' && (activeView === 'productos' || activeView === 'compras')) ||
+      (effectiveId === 'panel-almacen' && activeView === 'productos') ||
       (effectiveId === 'sucursales' && activeView === 'config-empresa') ||
       (effectiveId === 'catalogo' && (activeView === 'categorias' || activeView === 'marcas' || activeView === 'catalogo'));
 
@@ -127,11 +127,12 @@ export const SideNavBar: React.FC<SideNavBarProps> = ({
   const getModulesList = (): string[] => {
     let list: string[] = [];
     if (currentUser.rol === 'SUPERADMIN' || currentUser.rol === 'ADMIN') {
-      // Orden predeterminado con Almacén, Pedidos & Proveedores unificados
+      // Orden predeterminado con Almacén y Pedidos & Proveedores separados
       list = [
         'ventas',
         'caja',
         'panel-recepcion',
+        'compras',
         'panel-almacen',
         'taller',
         'equipos',
@@ -143,12 +144,12 @@ export const SideNavBar: React.FC<SideNavBarProps> = ({
         'sucursales',
       ];
     } else {
-      // Para otros roles, tomar sus módulos asignados y mapear a catalogo/sucursales/panel-almacen
+      // Para otros roles, tomar sus módulos asignados manteniendo compras y panel-almacen independientes
       const userModules = currentUser.modulosPermitidos || [];
       const mapped = userModules.map((m) => {
         if (m === 'config-empresa') return 'sucursales';
         if (m === 'categorias' || m === 'marcas') return 'catalogo';
-        if (m === 'productos' || m === 'compras') return 'panel-almacen';
+        if (m === 'productos') return 'panel-almacen';
         return m;
       });
       if (currentUser.rol === 'TECNICO' && !mapped.includes('repuestos-catalogo')) {

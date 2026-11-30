@@ -528,7 +528,7 @@ export function App() {
       !hasModuleAccess(currentUser.modulosPermitidos, activeView)
     ) {
       const normalized = normalizeModuleIds(currentUser.modulosPermitidos);
-      const firstView = normalized[0] === 'compras' ? 'panel-almacen' : normalized[0] || 'ventas';
+      const firstView = normalized[0] || 'ventas';
       setActiveView(firstView);
     }
   }, [activeView, currentUser]);
@@ -597,7 +597,7 @@ export function App() {
             ? 'panel-almacen'
             : 'ventas';
     const normalized = normalizeModuleIds(user.modulosPermitidos);
-    const fallbackView = normalized[0] === 'compras' ? 'panel-almacen' : normalized[0] || 'ventas';
+    const fallbackView = normalized[0] || 'ventas';
     setActiveView(isAdminUser || hasModuleAccess(user.modulosPermitidos, preferredView) ? preferredView : fallbackView);
     setIsWorkerAccess(false);
     showToast('Bienvenido al Sistema', `Sesion iniciada como ${user.nombreCompleto} (${user.rol}).`, 'success');
@@ -620,7 +620,7 @@ export function App() {
               : 'ventas';
       const isAdminUser = rol === 'ADMIN' || rol === 'SUPERADMIN';
       const normalized = normalizeModuleIds(updatedUser.modulosPermitidos);
-      const fallbackView = normalized[0] === 'compras' ? 'panel-almacen' : normalized[0] || 'ventas';
+      const fallbackView = normalized[0] || 'ventas';
       setActiveView(isAdminUser || hasModuleAccess(updatedUser.modulosPermitidos, preferredView) ? preferredView : fallbackView);
       setIsWorkerAccess(false);
       showToast('Contrasena actualizada', 'Su nueva contrasena ha sido guardada. Bienvenido al sistema.', 'success');
@@ -1083,9 +1083,9 @@ export function App() {
     ventas: 'Punto de Venta (POS)',
     dashboard: 'Dashboard Operativo',
     'panel-recepcion': 'Panel de Recepción',
-    'panel-almacen': 'Almacén, Pedidos & Proveedores',
-    productos: 'Almacén, Pedidos & Proveedores',
-    compras: 'Pedidos a Proveedores',
+    'panel-almacen': 'Almacén & Recepción',
+    productos: 'Almacén & Recepción',
+    compras: 'Pedidos & Proveedores',
     taller: 'Taller & Órdenes de Servicio',
     equipos: 'Equipos de Clientes',
     clientes: 'Directorio de Clientes',
@@ -1202,7 +1202,24 @@ export function App() {
             />
           )}
 
-          {(activeView === 'panel-almacen' || activeView === 'productos' || activeView === 'compras') && (
+          {activeView === 'compras' && (
+            <PurchasesView
+              currentUser={currentUser}
+              compras={compras}
+              proveedores={proveedores}
+              productos={productos}
+              sucursales={sucursalesActivas}
+              onSaveCompra={handleSaveCompra}
+              onAnularCompra={handleAnularCompra}
+              onSaveProveedor={handleSaveProveedor}
+              onToggleProveedorEstado={handleToggleProveedorEstado}
+              onShowToast={showToast}
+              onRefreshData={() => loadDatabaseData(selectedSedeId)}
+              readOnly={currentUser.rol === 'TECNICO' || currentUser.rol === 'SECRETARIA'}
+            />
+          )}
+
+          {(activeView === 'panel-almacen' || activeView === 'productos') && (
             <WarehouseDashboardView
               currentUser={currentUser}
               productos={productos}
@@ -1214,7 +1231,7 @@ export function App() {
               onAnularCompra={handleAnularCompra}
               onSaveProveedor={handleSaveProveedor}
               onToggleProveedorEstado={handleToggleProveedorEstado}
-              initialSection={activeView === 'compras' ? 'pedidos' : 'inventario'}
+              initialSection="inventario"
               setActiveView={setActiveView}
               onShowToast={showToast}
               onProductCreated={() => loadDatabaseData(selectedSedeId)}

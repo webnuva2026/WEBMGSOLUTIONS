@@ -14,10 +14,11 @@ import {
   BarChart3,
   Building2,
   FileText,
+  ClipboardCheck,
 } from 'lucide-react';
 import { Compra, MovimientoInventario, Producto, Proveedor, Sucursal, Usuario, normalizeModuleIds } from '../types';
 import { WarehouseInventoryView } from './WarehouseInventoryView';
-import { PurchasesView } from './PurchasesView';
+import { WarehouseReceptionView } from './WarehouseReceptionView';
 
 interface WarehouseDashboardViewProps {
   currentUser: Usuario;
@@ -75,37 +76,19 @@ export const WarehouseDashboardView: React.FC<WarehouseDashboardViewProps> = ({
   const canAccessInventario = isAdminRole || normalizedMods.includes('panel-almacen');
   const canAccessCompras = isAdminRole || normalizedMods.includes('compras');
 
-  type WarehouseTab = 'inventario' | 'pedidos' | 'proveedores' | 'resumen';
+  type WarehouseTab = 'inventario' | 'recepcion' | 'resumen';
   const typedInitialSection: WarehouseTab =
-    initialSection === 'pedidos' || initialSection === 'proveedores' || initialSection === 'resumen'
-      ? initialSection
+    initialSection === 'resumen'
+      ? 'resumen'
+      : initialSection === 'pedidos'
+      ? 'recepcion'
       : 'inventario';
 
-  const resolveAllowedTab = (requested: WarehouseTab): WarehouseTab => {
-    if ((requested === 'pedidos' || requested === 'proveedores') && !canAccessCompras && canAccessInventario) {
-      return 'inventario';
-    }
-    if ((requested === 'inventario' || requested === 'resumen') && !canAccessInventario && canAccessCompras) {
-      return 'pedidos';
-    }
-    return requested;
-  };
-
-  const [activeTab, setActiveTab] = useState<WarehouseTab>(() =>
-    resolveAllowedTab(typedInitialSection)
-  );
-  const [purchasesSubTab, setPurchasesSubTab] = useState<'nueva' | 'historial' | 'proveedores'>('nueva');
-  const [orderProductId, setOrderProductId] = useState<number | null>(null);
+  const [activeTab, setActiveTab] = useState<WarehouseTab>(typedInitialSection);
 
   useEffect(() => {
-    const resolved = resolveAllowedTab(typedInitialSection);
-    setActiveTab(resolved);
-    if (resolved === 'proveedores') {
-      setPurchasesSubTab('proveedores');
-    } else if (resolved === 'pedidos') {
-      setPurchasesSubTab('nueva');
-    }
-  }, [initialSection, canAccessInventario, canAccessCompras]);
+    setActiveTab(typedInitialSection);
+  }, [initialSection]);
 
   const normalizeBranchName = (val?: string | null) =>
     (val || '')
@@ -140,7 +123,9 @@ export const WarehouseDashboardView: React.FC<WarehouseDashboardViewProps> = ({
                 normalizeBranchName(m.sedeDestino) === userBranchNorm))
         );
 
-  const pedidosEnTransito = scopedCompras.filter((c) => c.estado === 'SOLICITADO').length;
+  const pedidosEnTransito = scopedCompras.filter(
+    (c) => c.estado === 'SOLICITADO' || c.estado === 'APROBADO'
+  ).length;
 
   // --- Computed data ---
   const productosActivos = productos.filter((p) => p.estado === 'ACTIVO');
@@ -154,118 +139,78 @@ export const WarehouseDashboardView: React.FC<WarehouseDashboardViewProps> = ({
   const sedesActivas = sucursales.filter((s) => s.estado === 'ACTIVO').length;
   const movimientosRecientes = [...scopedMovimientos].slice(0, 5);
 
-  const handleRequestOrderFromInventory = (prodId: number) => {
-    setOrderProductId(prodId);
-    setPurchasesSubTab('nueva');
-    setActiveTab('pedidos');
+  const handleRequestOrderFromInventory = (_prodId: number) => {
+    setActiveView('compras');
   };
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden bg-[#F8F9FF]">
-      {/* Barra de Pestañas Superiores Unificadas: Almacén + Pedidos a Proveedor + Proveedores */}
+      {/* Barra de Pestañas Superiores Exclusivas de Almacén */}
       <div className="border-b border-slate-200 bg-white px-6 pt-3">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-2">
-          {canAccessInventario && (
-            <button
-              type="button"
-              onClick={() => setActiveTab('inventario')}
-              className={`flex items-center gap-2 border-b-2 px-4 py-3 text-xs font-bold transition ${activeTab === 'inventario'
-                ? 'border-[#00346F] text-[#00346F] bg-slate-50/80 rounded-t-xl'
-                : 'border-transparent text-slate-500 hover:text-slate-700'
-                }`}
-            >
-              <Boxes className="h-4 w-4" />
-              Control de Inventario & Números de Serie
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setActiveTab('inventario')}
+            className={`flex items-center gap-2 border-b-2 px-4 py-3 text-xs font-bold transition cursor-pointer ${activeTab === 'inventario'
+              ? 'border-[#00346F] text-[#00346F] bg-slate-50/80 rounded-t-xl'
+              : 'border-transparent text-slate-500 hover:text-slate-700'
+              }`}
+          >
+            <Boxes className="h-4 w-4" />
+            Control de Inventario & Números de Serie
+          </button>
 
-          {canAccessCompras && (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  setPurchasesSubTab('nueva');
-                  setActiveTab('pedidos');
-                }}
-                className={`flex items-center gap-2 border-b-2 px-4 py-3 text-xs font-bold transition ${activeTab === 'pedidos'
-                  ? 'border-emerald-600 text-emerald-700 bg-emerald-50/60 rounded-t-xl'
-                  : 'border-transparent text-slate-500 hover:text-slate-700'
-                  }`}
-              >
-                <Truck className="h-4 w-4" />
-                Realizar Pedido & Recepción de Proveedores
-                {pedidosEnTransito > 0 && (
-                  <span className="rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-black text-white">
-                    {pedidosEnTransito} en tránsito
-                  </span>
-                )}
-              </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('recepcion')}
+            className={`flex items-center gap-2 border-b-2 px-4 py-3 text-xs font-bold transition cursor-pointer ${activeTab === 'recepcion'
+              ? 'border-emerald-600 text-emerald-700 bg-emerald-50/60 rounded-t-xl'
+              : 'border-transparent text-slate-500 hover:text-slate-700'
+              }`}
+          >
+            <ClipboardCheck className="h-4 w-4" />
+            Recepción & Verificación de Pedidos
+            {pedidosEnTransito > 0 && (
+              <span className="rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-black text-white">
+                {pedidosEnTransito} por verificar
+              </span>
+            )}
+          </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setPurchasesSubTab('proveedores');
-                  setActiveTab('proveedores');
-                }}
-                className={`flex items-center gap-2 border-b-2 px-4 py-3 text-xs font-bold transition ${activeTab === 'proveedores'
-                  ? 'border-[#00346F] text-[#00346F] bg-slate-50/80 rounded-t-xl'
-                  : 'border-transparent text-slate-500 hover:text-slate-700'
-                  }`}
-              >
-                <Building2 className="h-4 w-4" />
-                Directorio de Proveedores ({proveedores.length})
-              </button>
-            </>
-          )}
-
-          {canAccessInventario && (
-            <button
-              type="button"
-              onClick={() => setActiveTab('resumen')}
-              className={`flex items-center gap-2 border-b-2 px-4 py-3 text-xs font-bold transition ${activeTab === 'resumen'
-                ? 'border-[#00346F] text-[#00346F] bg-slate-50/80 rounded-t-xl'
-                : 'border-transparent text-slate-500 hover:text-slate-700'
-                }`}
-            >
-              <BarChart3 className="h-4 w-4" />
-              Métricas & Transferencias entre Sedes
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setActiveTab('resumen')}
+            className={`flex items-center gap-2 border-b-2 px-4 py-3 text-xs font-bold transition cursor-pointer ${activeTab === 'resumen'
+              ? 'border-[#00346F] text-[#00346F] bg-slate-50/80 rounded-t-xl'
+              : 'border-transparent text-slate-500 hover:text-slate-700'
+              }`}
+          >
+            <BarChart3 className="h-4 w-4" />
+            Métricas & Transferencias entre Sedes
+          </button>
         </div>
       </div>
 
       {/* Contenido según pestaña */}
-      {activeTab === 'inventario' && canAccessInventario ? (
+      {activeTab === 'inventario' ? (
         <WarehouseInventoryView
           sucursales={sucursales}
           onShowToast={onShowToast || (() => { })}
           readOnly={readOnly}
           onProductCreated={onProductCreated}
           onRequestOrderProduct={canAccessCompras ? handleRequestOrderFromInventory : undefined}
-          onOpenPedidosTab={canAccessCompras ? () => {
-            setPurchasesSubTab('nueva');
-            setActiveTab('pedidos');
-          } : undefined}
+          onOpenPedidosTab={canAccessCompras ? () => setActiveView('compras') : undefined}
           onGoToCatalogoMaestro={() => setActiveView('catalogo-maestro')}
         />
-      ) : (activeTab === 'pedidos' || activeTab === 'proveedores') && canAccessCompras ? (
-        <PurchasesView
+      ) : activeTab === 'recepcion' ? (
+        <WarehouseReceptionView
           currentUser={currentUser}
           compras={compras}
-          proveedores={proveedores}
           productos={productos}
-          sucursales={sucursales}
-          onSaveCompra={onSaveCompra || (() => { })}
           onAnularCompra={onAnularCompra || (() => { })}
-          onSaveProveedor={onSaveProveedor || (() => { })}
-          onToggleProveedorEstado={onToggleProveedorEstado || (() => { })}
+          onRefreshData={onProductCreated}
           onShowToast={onShowToast || (() => { })}
           readOnly={readOnly}
-          initialTab={activeTab === 'proveedores' ? 'proveedores' : purchasesSubTab}
-          preselectedProductId={orderProductId}
-          onClearPreselectedProduct={() => setOrderProductId(null)}
-          onRefreshData={onProductCreated}
-          embeddedInWarehouse
         />
       ) : canAccessInventario ? (
         <div className="flex-1 overflow-y-auto p-6 md:p-8">

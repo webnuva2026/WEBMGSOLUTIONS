@@ -25,8 +25,8 @@ export const MODULOS_DISPONIBLES: ModuloSistemaDef[] = [
   { id: 'clientes', nombre: 'Directorio de Clientes', descripcion: 'Gestión y validación de RUC y DNI', icono: 'Users', categoria: 'Operaciones' },
   { id: 'panel-recepcion', nombre: 'Panel de recepción', descripcion: 'Ingresos y seguimiento inicial de equipos', icono: 'ClipboardList', categoria: 'Taller' },
   { id: 'taller', nombre: 'Taller & Órdenes de Servicio', descripcion: 'Recepción, bandeja del técnico, avances y entregas', icono: 'Wrench', categoria: 'Taller' },
-  { id: 'panel-almacen', nombre: 'Almacén: Inventario & Series', descripcion: 'Control de inventario, números de serie y métricas entre sedes', icono: 'Package', categoria: 'Almacén' },
-  { id: 'compras', nombre: 'Almacén: Pedidos & Proveedores', descripcion: 'Realizar pedidos, recepción de proveedores y directorio', icono: 'Truck', categoria: 'Almacén' },
+  { id: 'panel-almacen', nombre: 'Almacén & Recepción', descripcion: 'Control de inventario, verificación física de pedidos y series', icono: 'Package', categoria: 'Almacén' },
+  { id: 'compras', nombre: 'Pedidos & Proveedores', descripcion: 'Emisión de órdenes de compra a proveedores y directorio', icono: 'Truck', categoria: 'Almacén' },
   { id: 'movimientos', nombre: 'Movimientos entre sedes', descripcion: 'Traslados y control de inventario entre sedes', icono: 'ArrowLeftRight', categoria: 'Almacén' },
   { id: 'catalogo', nombre: 'Catálogo de Productos', descripcion: 'Categorías, marcas, modelos y productos maestros', icono: 'Layers', categoria: 'Almacén' },
   { id: 'repuestos-catalogo', nombre: 'Catálogo de Repuestos', descripcion: 'Catálogo maestro de repuestos y compatibilidades', icono: 'Cpu', categoria: 'Almacén' },
@@ -61,9 +61,6 @@ export function hasModuleAccess(userModules: string[] | undefined | null, target
   const normalized = normalizeModuleIds(userModules);
   const mappedTarget = targetView in LEGACY_MODULE_ALIAS ? LEGACY_MODULE_ALIAS[targetView] : targetView;
   if (!mappedTarget) return false;
-  if (mappedTarget === 'panel-almacen') {
-    return normalized.includes('panel-almacen') || normalized.includes('compras');
-  }
   return normalized.includes(mappedTarget);
 }
 

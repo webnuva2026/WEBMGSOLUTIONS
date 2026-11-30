@@ -1154,15 +1154,15 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
               {activeTab === 'proveedores'
                 ? 'Directorio de Proveedores'
                 : activeTab === 'historial'
-                  ? 'Órdenes de Compra & Recepción en Almacén'
-                  : 'Pedidos a Proveedores, Recepción en Almacén & Abastecimiento'}
+                  ? 'Historial de Pedidos Emitidos a Proveedores'
+                  : 'Pedidos a Proveedores & Órdenes de Compra'}
             </h1>
             <p className="mt-1 text-xs text-slate-500">
               {activeTab === 'proveedores'
                 ? 'Empresas proveedoras, mayoristas y canales de abastecimiento homologados.'
                 : activeTab === 'historial'
-                  ? 'Historial de compras emitidas y verificación física de series para ingreso a stock.'
-                  : 'Ciclo formal en 3 fases: 1° Requerimiento / Solicitud → 2° Aprobación Gerencial & Emisión de Orden → 3° Recepción Física con Guía/Factura y Registro de Series en Almacén.'}
+                  ? 'Seguimiento de órdenes emitidas. La verificación física y el ingreso a stock los realiza el área de Almacén.'
+                  : 'Emite la Orden de Compra y envía automáticamente el comprobante al correo del proveedor. El stock solo aumentará cuando Almacén verifique y apruebe la llegada física.'}
             </p>
           </div>
 
@@ -1170,7 +1170,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
           <div className="flex flex-wrap items-center gap-2 rounded-xl bg-slate-200/70 p-1">
             <button
               onClick={() => setActiveTab('nueva')}
-              className={`flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-bold transition-all ${activeTab === 'nueva'
+              className={`flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-bold transition-all cursor-pointer ${activeTab === 'nueva'
                 ? 'bg-white text-[#00346F] shadow-sm'
                 : 'text-slate-600 hover:text-[#00346F]'
                 }`}
@@ -1180,13 +1180,13 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
             </button>
             <button
               onClick={() => setActiveTab('historial')}
-              className={`flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-bold transition-all ${activeTab === 'historial'
+              className={`flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-bold transition-all cursor-pointer ${activeTab === 'historial'
                 ? 'bg-white text-[#00346F] shadow-sm'
                 : 'text-slate-600 hover:text-[#00346F]'
                 }`}
             >
               <FileText className="h-4 w-4" />
-              Órdenes & Recepción ({scopedCompras.length})
+              Pedidos Emitidos ({scopedCompras.length})
               {pedidosEnTransito > 0 && (
                 <span className="ml-1 rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-black text-white">
                   {pedidosEnTransito}
@@ -1195,7 +1195,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
             </button>
             <button
               onClick={() => setActiveTab('proveedores')}
-              className={`flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-bold transition-all ${activeTab === 'proveedores'
+              className={`flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-bold transition-all cursor-pointer ${activeTab === 'proveedores'
                 ? 'bg-white text-[#00346F] shadow-sm'
                 : 'text-slate-600 hover:text-[#00346F]'
                 }`}
@@ -1206,50 +1206,23 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
           </div>
         </div>
 
-        {/* --- TAB 1: EMITIR PEDIDO A PROVEEDOR / RECEPCIÓN --- */}
+        {/* --- TAB 1: EMITIR PEDIDO A PROVEEDOR --- */}
         {activeTab === 'nueva' && (
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1.1fr_0.9fr]">
             {/* Left side: Invoice & Items Picker */}
             <div className="space-y-6">
-              {/* Selector de Etapa / Modalidad Logística */}
-              <div className="rounded-2xl border-2 border-blue-200 bg-gradient-to-r from-[#EFF4FF] to-indigo-50/60 p-4 shadow-xs">
-                <p className="text-[11px] font-black uppercase tracking-wider text-[#00346F] mb-2">
-                  Etapa del Proceso de Abastecimiento (Separación de Funciones & Trazabilidad)
-                </p>
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  <button
-                    type="button"
-                    onClick={() => setModoOperacion('SOLICITADO')}
-                    className={`flex flex-col items-start rounded-xl border p-3 text-left transition-all ${modoOperacion === 'SOLICITADO'
-                      ? 'border-[#00346F] bg-[#00346F] text-white shadow-md'
-                      : 'border-slate-200 bg-white text-slate-700 hover:border-blue-300'
-                      }`}
-                  >
-                    <div className="flex items-center gap-2 font-black text-xs">
-                      <Clock className="h-4 w-4 shrink-0" />
-                      <span>1. Emitir Requerimiento / Solicitud</span>
-                    </div>
-                    <p className={`mt-1 text-[10px] leading-snug ${modoOperacion === 'SOLICITADO' ? 'text-blue-100' : 'text-slate-500'}`}>
-                      Genera el pedido para validación gerencial. <strong>No incrementa stock</strong> hasta contar con aprobación y recepción física en almacén.
-                    </p>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setModoOperacion('RECEPCION_DIRECTA')}
-                    className={`flex flex-col items-start rounded-xl border p-3 text-left transition-all ${modoOperacion === 'RECEPCION_DIRECTA'
-                      ? 'border-emerald-700 bg-emerald-600 text-white shadow-md'
-                      : 'border-slate-200 bg-white text-slate-700 hover:border-emerald-300'
-                      }`}
-                  >
-                    <div className="flex items-center gap-2 font-black text-xs">
-                      <CheckCircle2 className="h-4 w-4 shrink-0" />
-                      <span>2. Recepción Directa con Factura</span>
-                    </div>
-                    <p className={`mt-1 text-[10px] leading-snug ${modoOperacion === 'RECEPCION_DIRECTA' ? 'text-emerald-50' : 'text-slate-500'}`}>
-                      Para compras urgentes donde el producto y su comprobante ya están en mostrador para alta inmediata de stock.
-                    </p>
-                  </button>
+              {/* Banner informativo del flujo separado */}
+              <div className="rounded-2xl border border-blue-200 bg-gradient-to-r from-[#EFF4FF] to-indigo-50/60 p-4 shadow-xs flex items-start gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#00346F] text-white">
+                  <Send className="h-4 w-4" />
+                </div>
+                <div>
+                  <p className="text-xs font-black text-[#00346F]">
+                    Emisión de Solicitud / Orden de Compra al Proveedor
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-600 leading-relaxed">
+                    Al emitir el pedido, el sistema genera el código oficial <strong>OC-XXXXX</strong> y envía el comprobante al correo fijo del proveedor. <strong>No altera el stock</strong>: cuando llegue la mercadería con dicho comprobante, el área de <strong>Almacén & Recepción</strong> verificará el pedido y aprobará el ingreso al inventario.
+                  </p>
                 </div>
               </div>
 
@@ -2112,70 +2085,23 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                                 }`}
                               >
                                 {isAnulada
-                                  ? '❌ ANULADO / RECHAZADO'
-                                  : isSolicitado
-                                  ? '⏳ 1. SOLICITADO (Por Aprobar)'
-                                  : isAprobado
-                                  ? '🔷 2. APROBADO (Emitido a Proveedor)'
-                                  : '✅ 3. RECIBIDO EN ALMACÉN'}
+                                  ? '❌ ANULADO'
+                                  : isSolicitado || isAprobado
+                                  ? '⏳ ENVIADO (Pendiente en Almacén)'
+                                  : '✅ VERIFICADO Y EN STOCK'}
                               </span>
-                              {compra.aprobadoPor && (
-                                <p className="text-[9px] text-blue-700 font-medium mt-0.5">
-                                  ✔ Aprobado por: {compra.aprobadoPor.split('-')[0].trim()}
-                                </p>
-                              )}
                               {compra.recepcionadoPor && (
                                 <p className="text-[9px] text-emerald-700 font-medium mt-0.5">
-                                  📦 Recibido por: {compra.recepcionadoPor.split('-')[0].trim()}
+                                  📦 Verificado por: {compra.recepcionadoPor.split('-')[0].trim()}
                                 </p>
                               )}
                             </td>
                             <td className="px-5 py-3.5 text-right">
                               <div className="flex items-center justify-end gap-1.5 flex-wrap">
-                                {/* Fase 1: SOLICITADO -> Solo Administradores pueden aprobar o rechazar */}
-                                {isSolicitado && !readOnly && (
-                                  <>
-                                    {isGlobalAdmin ? (
-                                      <>
-                                        <button
-                                          type="button"
-                                          disabled={isApprovingId === compra.id}
-                                          onClick={() => handleOpenAprobarModal(compra)}
-                                          className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1.5 text-[11px] font-bold text-white shadow-xs hover:bg-blue-700 transition disabled:opacity-50 cursor-pointer"
-                                          title="Aprobar Solicitud y Emitir Orden Oficial al Proveedor"
-                                        >
-                                          <CheckCircle2 className="h-3.5 w-3.5" />
-                                          {isApprovingId === compra.id ? 'Aprobando...' : 'Aprobar Orden'}
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => handleOpenRechazarModal(compra)}
-                                          className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2 py-1.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100 transition cursor-pointer"
-                                          title="Rechazar requerimiento"
-                                        >
-                                          <XCircle className="h-3.5 w-3.5" />
-                                          Rechazar
-                                        </button>
-                                      </>
-                                    ) : (
-                                      <span className="text-[10px] text-amber-700 font-semibold bg-amber-50 px-2 py-1 rounded border border-amber-200">
-                                        Esperando Aprobación
-                                      </span>
-                                    )}
-                                  </>
-                                )}
-
-                                {/* Fase 2: APROBADO -> Almacén puede recepcionar físicamente con Guía/Factura */}
-                                {isAprobado && !readOnly && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleOpenReceptionModal(compra)}
-                                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white shadow-xs hover:bg-emerald-700 transition cursor-pointer"
-                                    title="Confirmar llegada física con Guía/Factura e ingresar series a stock"
-                                  >
-                                    <Truck className="h-3.5 w-3.5" />
-                                    Recepcionar en Almacén
-                                  </button>
+                                {(isSolicitado || isAprobado) && (
+                                  <span className="text-[10px] text-amber-700 font-semibold bg-amber-50 px-2 py-1 rounded border border-amber-200">
+                                    Esperando verificación en Almacén
+                                  </span>
                                 )}
 
                                 <button
@@ -2183,19 +2109,21 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                                     setSelectedCompraDetail(compra);
                                     setIsDetailModalOpen(true);
                                   }}
-                                  className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-[#EFF4FF] hover:text-[#00346F] cursor-pointer"
-                                  title="Ver detalle / Imprimir documento oficial"
+                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-[#EFF4FF] hover:text-[#00346F] cursor-pointer"
+                                  title="Ver comprobante / Imprimir / Reenviar correo"
                                 >
-                                  <Eye className="h-4 w-4" />
+                                  <Eye className="h-3.5 w-3.5" />
+                                  Ver Orden
                                 </button>
 
-                                {isRecepcionado && !readOnly && isGlobalAdmin && (
+                                {(isSolicitado || isAprobado) && !readOnly && (
                                   <button
-                                    onClick={() => handleOpenAnularModal(compra)}
-                                    className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
-                                    title="Revertir recepción y descontar stock"
+                                    type="button"
+                                    onClick={() => handleOpenRechazarModal(compra)}
+                                    className="rounded-lg border border-rose-200 bg-rose-50 p-1.5 text-rose-600 hover:bg-rose-100 cursor-pointer"
+                                    title="Cancelar pedido antes de que llegue a Almacén"
                                   >
-                                    <RotateCcw className="h-4 w-4" />
+                                    <XCircle className="h-4 w-4" />
                                   </button>
                                 )}
                               </div>
