@@ -534,9 +534,30 @@ export async function updateUser(req: AuthenticatedRequest, res: Response): Prom
 export async function toggleUserStatus(req: AuthenticatedRequest, res: Response): Promise<void> {
   try {
     const userId = Number(req.params.id);
-    const { estado } = req.body;
+    let { estado } = req.body || {};
 
-    if (!estado || !['ACTIVO', 'INACTIVO'].includes(estado)) {
+    // Consultar usuario actual (username y estado) para soportar alternancia automática y validaciones
+    const [targetUser] = await pool.query<RowDataPacket[]>(
+      `SELECT u.id, u.username, e.nombre AS estadoActual
+       FROM usuarios u
+       JOIN estados e ON u.estado_id = e.id
+       WHERE u.id = ?
+       LIMIT 1`,
+      [userId]
+    );
+
+    if (targetUser.length === 0) {
+      res.status(404).json({ success: false, message: 'Usuario no encontrado.' });
+      return;
+    }
+
+    if (!estado) {
+      estado = targetUser[0].estadoActual === 'ACTIVO' ? 'INACTIVO' : 'ACTIVO';
+    } else {
+      estado = String(estado).trim().toUpperCase();
+    }
+
+    if (!['ACTIVO', 'INACTIVO'].includes(estado)) {
       res.status(400).json({ success: false, message: 'Estado debe ser ACTIVO o INACTIVO.' });
       return;
     }
@@ -548,21 +569,15 @@ export async function toggleUserStatus(req: AuthenticatedRequest, res: Response)
     }
 
     // No permitir desactivar la cuenta raíz SUPERADMIN
-    const [targetUser] = await pool.query<RowDataPacket[]>('SELECT username FROM usuarios WHERE id = ? LIMIT 1', [userId]);
-    if (targetUser[0]?.username === 'superadmin' && estado === 'INACTIVO') {
+    if (targetUser[0].username === 'superadmin' && estado === 'INACTIVO') {
       res.status(400).json({ success: false, message: 'La cuenta raíz Super Administrador no puede ser desactivada.' });
       return;
     }
 
-    const [result] = await pool.query<ResultSetHeader>(
+    await pool.query<ResultSetHeader>(
       'UPDATE usuarios SET estado_id = (SELECT id FROM estados WHERE nombre = ? LIMIT 1) WHERE id = ?',
       [estado, userId]
     );
-
-    if (result.affectedRows === 0) {
-      res.status(404).json({ success: false, message: 'Usuario no encontrado.' });
-      return;
-    }
 
     // Si se desactiva, revocar todas sus sesiones activas
     if (estado === 'INACTIVO') {
@@ -572,7 +587,11 @@ export async function toggleUserStatus(req: AuthenticatedRequest, res: Response)
       );
     }
 
-    res.json({ success: true, message: `Usuario ${estado === 'ACTIVO' ? 'activado' : 'desactivado'} con éxito.` });
+    res.json({
+      success: true,
+      estado,
+      message: `Usuario ${estado === 'ACTIVO' ? 'activado' : 'desactivado'} con éxito.`,
+    });
   } catch (error) {
     console.error('Error en toggleUserStatus:', error);
     res.status(500).json({ success: false, message: 'Error cambiando estado del usuario.' });

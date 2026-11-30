@@ -2524,8 +2524,25 @@ async function updateUser(req, res) {
 async function toggleUserStatus(req, res) {
   try {
     const userId = Number(req.params.id);
-    const { estado } = req.body;
-    if (!estado || !["ACTIVO", "INACTIVO"].includes(estado)) {
+    let { estado } = req.body || {};
+    const [targetUser] = await pool.query(
+      `SELECT u.id, u.username, e.nombre AS estadoActual
+       FROM usuarios u
+       JOIN estados e ON u.estado_id = e.id
+       WHERE u.id = ?
+       LIMIT 1`,
+      [userId]
+    );
+    if (targetUser.length === 0) {
+      res.status(404).json({ success: false, message: "Usuario no encontrado." });
+      return;
+    }
+    if (!estado) {
+      estado = targetUser[0].estadoActual === "ACTIVO" ? "INACTIVO" : "ACTIVO";
+    } else {
+      estado = String(estado).trim().toUpperCase();
+    }
+    if (!["ACTIVO", "INACTIVO"].includes(estado)) {
       res.status(400).json({ success: false, message: "Estado debe ser ACTIVO o INACTIVO." });
       return;
     }
@@ -2533,26 +2550,25 @@ async function toggleUserStatus(req, res) {
       res.status(400).json({ success: false, message: "No puede desactivar su propia cuenta." });
       return;
     }
-    const [targetUser] = await pool.query("SELECT username FROM usuarios WHERE id = ? LIMIT 1", [userId]);
-    if (targetUser[0]?.username === "superadmin" && estado === "INACTIVO") {
+    if (targetUser[0].username === "superadmin" && estado === "INACTIVO") {
       res.status(400).json({ success: false, message: "La cuenta ra\xEDz Super Administrador no puede ser desactivada." });
       return;
     }
-    const [result] = await pool.query(
+    await pool.query(
       "UPDATE usuarios SET estado_id = (SELECT id FROM estados WHERE nombre = ? LIMIT 1) WHERE id = ?",
       [estado, userId]
     );
-    if (result.affectedRows === 0) {
-      res.status(404).json({ success: false, message: "Usuario no encontrado." });
-      return;
-    }
     if (estado === "INACTIVO") {
       await pool.query(
         "UPDATE sesiones_tokens SET revocado = TRUE, revocado_en = NOW() WHERE usuario_id = ? AND revocado = FALSE",
         [userId]
       );
     }
-    res.json({ success: true, message: `Usuario ${estado === "ACTIVO" ? "activado" : "desactivado"} con \xE9xito.` });
+    res.json({
+      success: true,
+      estado,
+      message: `Usuario ${estado === "ACTIVO" ? "activado" : "desactivado"} con \xE9xito.`
+    });
   } catch (error) {
     console.error("Error en toggleUserStatus:", error);
     res.status(500).json({ success: false, message: "Error cambiando estado del usuario." });

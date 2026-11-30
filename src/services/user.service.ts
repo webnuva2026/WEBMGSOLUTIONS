@@ -88,10 +88,11 @@ export const userService = {
     return res.json();
   },
 
-  async toggleStatus(id: number): Promise<{ success: boolean; message: string; estado?: string }> {
+  async toggleStatus(id: number, estado?: 'ACTIVO' | 'INACTIVO'): Promise<{ success: boolean; message: string; estado?: string }> {
     const res = await fetch(`${API_BASE_URL}/usuarios/${id}/estado`, {
       method: 'PATCH',
       headers: getAuthHeaders(),
+      body: JSON.stringify(estado ? { estado } : {}),
     });
     return res.json();
   },

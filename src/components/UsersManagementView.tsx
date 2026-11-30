@@ -606,14 +606,15 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
   // Toggle user active status
   const handleToggleStatus = async (user: Usuario) => {
     try {
-      const res = await userService.toggleStatus(user.id);
+      const nuevoEstado: EstadoRegistro = user.estado === 'ACTIVO' ? 'INACTIVO' : 'ACTIVO';
+      const res = await userService.toggleStatus(user.id, nuevoEstado);
       if (res.success) {
-        const nuevoEstado = user.estado === 'ACTIVO' ? 'INACTIVO' : 'ACTIVO';
-        setUsuariosList(prev => prev.map(u => u.id === user.id ? { ...u, estado: nuevoEstado } : u));
+        const finalEstado = (res.estado as EstadoRegistro) || nuevoEstado;
+        setUsuariosList(prev => prev.map(u => u.id === user.id ? { ...u, estado: finalEstado } : u));
         onToggleUsuarioEstado(user.id);
         onShowToast(
           'Estado modificado',
-          `Usuario '${user.username}' ahora está ${nuevoEstado}.`,
+          `Usuario '${user.username}' ahora está ${finalEstado}.`,
           'info'
         );
       } else {
@@ -1030,15 +1031,14 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                           <td className="py-3.5 px-4">
                             <div className="flex flex-col items-start gap-1">
                               <span
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                                  vig.type === 'EXPIRADA'
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${vig.type === 'EXPIRADA'
                                     ? 'bg-rose-50 text-rose-700 border-rose-200'
                                     : vig.type === 'POR_VENCER'
-                                    ? 'bg-amber-50 text-amber-800 border-amber-200'
-                                    : vig.type === 'VIGENTE'
-                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                    : 'bg-slate-100 text-slate-600 border-slate-200'
-                                }`}
+                                      ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                      : vig.type === 'VIGENTE'
+                                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                        : 'bg-slate-100 text-slate-600 border-slate-200'
+                                  }`}
                               >
                                 <Calendar className="w-3 h-3" />
                                 {vig.label}
@@ -1410,8 +1410,8 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                   Asignación Laboral y Permisos
                 </span>
 
-                {/* Rol Funcional, Sucursal de Trabajo y Estado */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                {/* Rol Funcional, Sucursal de Trabajo y Estado (Estado solo visible al editar) */}
+                <div className={`grid grid-cols-1 gap-3 pt-1 ${editingUser ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
                   <div>
                     <div className="flex items-center justify-between mb-1">
                       <label className="block font-semibold text-slate-600">
@@ -1465,22 +1465,24 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                     </select>
                   </div>
 
-                  <div>
-                    <label className="block font-semibold text-slate-600 mb-1">
-                      Estado
-                    </label>
-                    <select
-                      value={userForm.estado}
-                      onChange={(e) => setUserForm({ ...userForm, estado: e.target.value as EstadoRegistro })}
-                      className={`w-full p-2 border rounded-lg font-bold ${userForm.estado === 'ACTIVO'
-                        ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                        : 'bg-red-50 text-red-800 border-red-300'
-                        }`}
-                    >
-                      <option value="ACTIVO">ACTIVO</option>
-                      <option value="INACTIVO">INACTIVO</option>
-                    </select>
-                  </div>
+                  {editingUser && (
+                    <div>
+                      <label className="block font-semibold text-slate-600 mb-1">
+                        Estado
+                      </label>
+                      <select
+                        value={userForm.estado}
+                        onChange={(e) => setUserForm({ ...userForm, estado: e.target.value as EstadoRegistro })}
+                        className={`w-full p-2 border rounded-lg font-bold ${userForm.estado === 'ACTIVO'
+                          ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                          : 'bg-red-50 text-red-800 border-red-300'
+                          }`}
+                      >
+                        <option value="ACTIVO">ACTIVO</option>
+                        <option value="INACTIVO">INACTIVO</option>
+                      </select>
+                    </div>
+                  )}
                 </div>
 
                 {/* Vigencia Laboral / Contrato (Siempre visible) */}
