@@ -412,16 +412,6 @@ export const WarehouseInventoryView: React.FC<WarehouseInventoryViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => fetchAllData(true)}
-              disabled={refreshing}
-              className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-bold text-slate-700 shadow-sm transition hover:bg-slate-50 disabled:opacity-50"
-            >
-              <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin text-[#00346F]' : ''}`} />
-              Sincronizar
-            </button>
-
             {!readOnly && onOpenPedidosTab && (
               <button
                 type="button"
