@@ -56,7 +56,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     const cleanEmail = email.trim().toLowerCase();
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!emailRegex.test(cleanEmail)) {
-      setErrorMsg('Por favor ingrese un correo electrónico válido (ejemplo: superadmin@mgsolutions.pe).');
+      setErrorMsg('Por favor ingrese un correo electrónico válido.');
       return;
     }
 
@@ -128,21 +128,23 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               MG SOLUTIONS GROUP
             </h1>
             <p className="text-xs sm:text-sm font-bold uppercase tracking-[0.2em] text-blue-200 mt-2">
-              ERP System & Soporte Técnico
+              Portal Interno de Colaboradores
             </p>
 
-            <div className="mt-10 space-y-4 text-sm text-blue-100/90">
-              <div className="flex items-center gap-3.5 bg-white/5 p-3.5 rounded-xl border border-white/10">
-                <ShieldCheck className="w-5 h-5 text-emerald-300 shrink-0" />
-                <span>Control de accesos con Roles y Permisos (RBAC)</span>
+            <div className="mt-10 space-y-3.5 text-sm text-blue-100/90">
+              <div className="bg-white/10 p-5 rounded-2xl border border-white/15 space-y-2">
+                <div className="flex items-center gap-2.5 font-bold text-white">
+                  <Lock className="w-5 h-5 text-amber-300 shrink-0" />
+                  <span>Acceso Restringido al Personal</span>
+                </div>
+                <p className="text-xs text-blue-100/80 leading-relaxed">
+                  Plataforma de uso exclusivo para trabajadores autorizados de MG Solutions Group.
+                  Si eres cliente y deseas consultar tu equipo, utiliza el botón superior de consulta pública.
+                </p>
               </div>
-              <div className="flex items-center gap-3.5 bg-white/5 p-3.5 rounded-xl border border-white/10">
-                <Wrench className="w-5 h-5 text-cyan-300 shrink-0" />
-                <span>Gestión de órdenes de taller y bitácora en vivo</span>
-              </div>
-              <div className="flex items-center gap-3.5 bg-white/5 p-3.5 rounded-xl border border-white/10">
-                <Receipt className="w-5 h-5 text-amber-300 shrink-0" />
-                <span>Punto de venta, facturación e inventario multi-sede</span>
+              <div className="flex items-center gap-3 bg-white/5 px-4 py-3 rounded-xl border border-white/10 text-xs text-blue-200/90">
+                <ShieldCheck className="w-4 h-4 text-emerald-300 shrink-0" />
+                <span>Sesión protegida y auditada por seguridad</span>
               </div>
             </div>
           </div>
@@ -250,7 +252,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                     type="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="ejemplo: superadmin@mgsolutions.pe"
+                    placeholder="Ingresa tu correo corporativo"
                     required
                     autoComplete="email"
                     className="w-full pl-12 pr-4 py-3.5 bg-slate-50 border border-slate-300 rounded-xl text-base font-semibold text-slate-900 placeholder-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#00346F] focus:border-[#00346F] transition-all"
