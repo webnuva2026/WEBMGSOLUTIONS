@@ -314,9 +314,21 @@ export async function getCompras(req: AuthenticatedRequest, res: Response): Prom
       }
 
       let recepcionadoPor = '';
+      let fechaRecepcion = '';
       const matchRecepcionado = rawObs.match(/\[Recepcionado por:\s*([^\]]+)\]/i);
       if (matchRecepcionado) {
-        recepcionadoPor = matchRecepcionado[1].trim();
+        const rawRec = matchRecepcionado[1].trim();
+        if (rawRec.includes('|')) {
+          const [namePart, datePart] = rawRec.split('|');
+          recepcionadoPor = (namePart || '').trim();
+          fechaRecepcion = (datePart || '').trim();
+        } else if (rawRec.includes(' - ')) {
+          const [namePart, ...rest] = rawRec.split(' - ');
+          recepcionadoPor = (namePart || '').trim();
+          fechaRecepcion = rest.join(' - ').trim();
+        } else {
+          recepcionadoPor = rawRec;
+        }
       }
 
       let docFisicoRecepcion = '';
@@ -374,6 +386,7 @@ export async function getCompras(req: AuthenticatedRequest, res: Response): Prom
         estado: estadoResolved as any,
         aprobadoPor: aprobadoPor || undefined,
         recepcionadoPor: recepcionadoPor || undefined,
+        fechaRecepcion: fechaRecepcion || undefined,
         docFisicoRecepcion: docFisicoRecepcion || undefined,
         observaciones: cleanObs,
       };
@@ -836,7 +849,17 @@ export async function recepcionarCompra(req: AuthenticatedRequest, res: Response
       }
     }
 
-    const receiverName = req.user?.nombre || req.user?.username || 'Almacenero';
+    let receiverName = req.user?.nombre || req.user?.username || 'Personal de Almacén';
+    if (req.user?.userId) {
+      const [userRows] = await connection.query<RowDataPacket[]>(
+        'SELECT nombre_completo FROM usuarios WHERE id = ? LIMIT 1',
+        [req.user.userId]
+      );
+      if (userRows.length > 0 && userRows[0].nombre_completo) {
+        receiverName = String(userRows[0].nombre_completo).trim();
+      }
+    }
+    const fechaRecStr = new Date().toLocaleString('es-PE', { timeZone: 'America/Lima' });
     const cleanGuia = String(numeroGuiaRemision || '').trim().toUpperCase();
     const cleanFactura = String(numeroFactura || '').trim().toUpperCase();
     const docParts: string[] = [];
@@ -856,7 +879,7 @@ export async function recepcionarCompra(req: AuthenticatedRequest, res: Response
       .replace(/^\[PEDIDO_SOLICITADO\]\s*/i, '')
       .replace(/^\[PEDIDO_APROBADO\]\s*/i, '')
       .trim();
-    const finalObs = `[RECIBIDO_ALMACEN] ${docTag} [Recepcionado por: ${receiverName} - ${new Date().toLocaleString('es-PE')}] ${prevCleanObs}${
+    const finalObs = `[RECIBIDO_ALMACEN] ${docTag} [Recepcionado por: ${receiverName} | ${fechaRecStr}] ${prevCleanObs}${
       observacionesRecepcion.trim() ? ` | Recepción: ${observacionesRecepcion.trim()}` : ''
     }`;
     const finalCodigo = cleanFactura || cleanGuia || fallbackDocNum || cmp.codigo;

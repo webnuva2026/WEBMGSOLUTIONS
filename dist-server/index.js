@@ -7760,9 +7760,21 @@ async function getCompras(req, res) {
         aprobadoPor = matchAprobado[1].trim();
       }
       let recepcionadoPor = "";
+      let fechaRecepcion = "";
       const matchRecepcionado = rawObs.match(/\[Recepcionado por:\s*([^\]]+)\]/i);
       if (matchRecepcionado) {
-        recepcionadoPor = matchRecepcionado[1].trim();
+        const rawRec = matchRecepcionado[1].trim();
+        if (rawRec.includes("|")) {
+          const [namePart, datePart] = rawRec.split("|");
+          recepcionadoPor = (namePart || "").trim();
+          fechaRecepcion = (datePart || "").trim();
+        } else if (rawRec.includes(" - ")) {
+          const [namePart, ...rest] = rawRec.split(" - ");
+          recepcionadoPor = (namePart || "").trim();
+          fechaRecepcion = rest.join(" - ").trim();
+        } else {
+          recepcionadoPor = rawRec;
+        }
       }
       let docFisicoRecepcion = "";
       const matchDoc = rawObs.match(/\[Doc F\u00EDsico:\s*([^\]]+)\]/i) || rawObs.match(/\[Doc Físico:\s*([^\]]+)\]/i);
@@ -7793,6 +7805,7 @@ async function getCompras(req, res) {
         estado: estadoResolved,
         aprobadoPor: aprobadoPor || void 0,
         recepcionadoPor: recepcionadoPor || void 0,
+        fechaRecepcion: fechaRecepcion || void 0,
         docFisicoRecepcion: docFisicoRecepcion || void 0,
         observaciones: cleanObs
       };
@@ -8169,7 +8182,17 @@ async function recepcionarCompra(req, res) {
         }
       }
     }
-    const receiverName = req.user?.nombre || req.user?.username || "Almacenero";
+    let receiverName = req.user?.nombre || req.user?.username || "Personal de Almac\xE9n";
+    if (req.user?.userId) {
+      const [userRows] = await connection.query(
+        "SELECT nombre_completo FROM usuarios WHERE id = ? LIMIT 1",
+        [req.user.userId]
+      );
+      if (userRows.length > 0 && userRows[0].nombre_completo) {
+        receiverName = String(userRows[0].nombre_completo).trim();
+      }
+    }
+    const fechaRecStr = (/* @__PURE__ */ new Date()).toLocaleString("es-PE", { timeZone: "America/Lima" });
     const cleanGuia = String(numeroGuiaRemision || "").trim().toUpperCase();
     const cleanFactura = String(numeroFactura || "").trim().toUpperCase();
     const docParts = [];
@@ -8179,7 +8202,7 @@ async function recepcionarCompra(req, res) {
     const docTipoLabel = tipoDocumentoRecepcion === "FACTURA" ? "FACTURA" : "GU\xCDA DE REMISI\xD3N";
     const docTag = docParts.length > 0 ? `[Doc F\xEDsico: ${docParts.join(" | ")}]` : fallbackDocNum ? `[Doc F\xEDsico: ${docTipoLabel} N\xBA ${fallbackDocNum}]` : "";
     const prevCleanObs = rawObs.replace(/^\[PEDIDO_SOLICITADO\]\s*/i, "").replace(/^\[PEDIDO_APROBADO\]\s*/i, "").trim();
-    const finalObs = `[RECIBIDO_ALMACEN] ${docTag} [Recepcionado por: ${receiverName} - ${(/* @__PURE__ */ new Date()).toLocaleString("es-PE")}] ${prevCleanObs}${observacionesRecepcion.trim() ? ` | Recepci\xF3n: ${observacionesRecepcion.trim()}` : ""}`;
+    const finalObs = `[RECIBIDO_ALMACEN] ${docTag} [Recepcionado por: ${receiverName} | ${fechaRecStr}] ${prevCleanObs}${observacionesRecepcion.trim() ? ` | Recepci\xF3n: ${observacionesRecepcion.trim()}` : ""}`;
     const finalCodigo = cleanFactura || cleanGuia || fallbackDocNum || cmp.codigo;
     await connection.query(
       "UPDATE compras SET codigo = ?, observaciones = ?, updated_at = NOW() WHERE id = ?",

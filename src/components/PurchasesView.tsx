@@ -666,13 +666,11 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
     const igv = compra.igv || (compra.total - subtotal);
     const isOrden = compra.tipoComprobante === 'ORDEN_COMPRA' || compra.estado === 'SOLICITADO' || compra.estado === 'APROBADO';
     const statusText =
-      compra.estado === 'SOLICITADO'
-        ? '1. SOLICITUD (POR APROBAR)'
-        : compra.estado === 'APROBADO'
-        ? '2. APROBADO (EMITIDO A PROVEEDOR)'
+      compra.estado === 'SOLICITADO' || compra.estado === 'APROBADO'
+        ? 'ENVIADO AL PROVEEDOR'
         : compra.estado === 'ANULADA'
         ? 'ANULADO'
-        : '3. RECEPCIONADO EN ALMACÉN';
+        : 'VERIFICADO EN ALMACÉN';
 
     const htmlContent = `
       <!DOCTYPE html>
@@ -702,7 +700,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
             .totals-box { width: 240px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; font-size: 12px; }
             .totals-row { display: flex; justify-content: space-between; margin-bottom: 4px; color: #475569; }
             .totals-total { display: flex; justify-content: space-between; margin-top: 8px; padding-top: 8px; border-top: 2px solid #cbd5e1; font-size: 14px; font-weight: 900; color: #00346f; }
-            .signatures { margin-top: 50px; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 20px; text-align: center; font-size: 11px; }
+            .signatures { margin-top: 50px; display: grid; grid-template-columns: 1fr 1fr; gap: 40px; text-align: center; font-size: 11px; }
             .sign-line { border-top: 1px solid #94a3b8; padding-top: 6px; }
             .sign-title { font-weight: bold; color: #1e293b; }
             .sign-sub { font-size: 10px; color: #64748b; }
@@ -731,9 +729,10 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
               ${compra.proveedorTelefono ? `<div><strong>Teléfono:</strong> ${compra.proveedorTelefono}</div>` : ''}
             </div>
             <div class="vendor-col" style="text-align: right;">
-              <div class="vendor-title">Responsable Logístico</div>
-              <div class="vendor-name">${compra.compradorNombre}</div>
-              <div style="color: #64748b;">Área de Logística y Abastecimiento</div>
+              <div class="vendor-title">Trazabilidad & Responsables</div>
+              <div class="vendor-name">Pidió: ${compra.compradorNombre}</div>
+              ${compra.recepcionadoPor ? `<div style="color: #047857; font-weight: 700;">Recibió en Almacén: ${compra.recepcionadoPor}${compra.fechaRecepcion ? ` (${compra.fechaRecepcion})` : ''}</div>` : `<div style="color: #64748b;">Recibió en Almacén: Pendiente</div>`}
+              ${compra.docFisicoRecepcion ? `<div style="color: #0f172a; font-size: 10px; margin-top: 2px;">${compra.docFisicoRecepcion}</div>` : ''}
               <div style="color: #94a3b8; font-size: 10px; margin-top: 4px;">MG Solutions Group • ERP Interno</div>
             </div>
           </div>
@@ -776,16 +775,12 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
 
           <div class="signatures">
             <div class="sign-line">
-              <div class="sign-title">1. Solicitante / Logística</div>
+              <div class="sign-title">Pedido / Emitido por</div>
               <div class="sign-sub">${compra.compradorNombre}</div>
             </div>
             <div class="sign-line">
-              <div class="sign-title">2. Aprobación Gerencial</div>
-              <div class="sign-sub">${compra.aprobadoPor ? compra.aprobadoPor.split('-')[0].trim() : 'Gerencia General / Admin'}</div>
-            </div>
-            <div class="sign-line">
-              <div class="sign-title">3. Control Físico en Almacén</div>
-              <div class="sign-sub">${compra.recepcionadoPor ? compra.recepcionadoPor.split('-')[0].trim() : compra.sucursalDestino}</div>
+              <div class="sign-title">Verificado y Recibido en Almacén por</div>
+              <div class="sign-sub">${compra.recepcionadoPor ? `${compra.recepcionadoPor}${compra.fechaRecepcion ? ` (${compra.fechaRecepcion})` : ''}` : `Pendiente • ${compra.sucursalDestino}`}</div>
             </div>
           </div>
 
@@ -1924,19 +1919,21 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
             {/* KPI Cards */}
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <div className="rounded-2xl border border-amber-200 bg-amber-50/60 p-5 shadow-xs">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-amber-800">1. Por Aprobar (Solicitudes)</p>
-                <p className="mt-2 text-2xl font-black text-amber-700">{pedidosSolicitados}</p>
-                <p className="mt-1 text-xs text-amber-700">Requerimientos esperando validación gerencial</p>
-              </div>
-              <div className="rounded-2xl border border-blue-200 bg-blue-50/60 p-5 shadow-xs">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-blue-800">2. Aprobados (En Tránsito)</p>
-                <p className="mt-2 text-2xl font-black text-[#00346F]">{pedidosAprobados}</p>
-                <p className="mt-1 text-xs text-blue-700">Órdenes emitidas al proveedor / En camino a sede</p>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-amber-800">Pendientes en Almacén</p>
+                <p className="mt-2 text-2xl font-black text-amber-700">{pedidosEnTransito}</p>
+                <p className="mt-1 text-xs text-amber-700">Órdenes enviadas al proveedor esperando verificación física</p>
               </div>
               <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-5 shadow-xs">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-800">3. Inversión Recepcionada</p>
-                <p className="mt-2 text-2xl font-black text-emerald-700">S/ {totalInvertido.toFixed(2)}</p>
-                <p className="mt-1 text-xs text-emerald-700">{totalItemsComprados} unidades ingresadas a inventario real</p>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-800">Verificados en Stock</p>
+                <p className="mt-2 text-2xl font-black text-emerald-700">
+                  {scopedCompras.filter((c) => c.estado === 'REGISTRADA').length}
+                </p>
+                <p className="mt-1 text-xs text-emerald-700">{totalItemsComprados} unidades ingresadas por Almacén</p>
+              </div>
+              <div className="rounded-2xl border border-blue-200 bg-blue-50/40 p-5 shadow-xs">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-blue-800">Inversión Recepcionada</p>
+                <p className="mt-2 text-2xl font-black text-[#00346F]">S/ {totalInvertido.toFixed(2)}</p>
+                <p className="mt-1 text-xs text-blue-700">Total verificado e ingresado al inventario real</p>
               </div>
               <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
                 <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Proveedores Homologados</p>
@@ -1965,10 +1962,9 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                   className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-[#00346F] outline-none"
                 >
                   <option value="ALL">⚡ Todos los Estados</option>
-                  <option value="SOLICITADO">⏳ 1. Solicitados (Por Aprobar)</option>
-                  <option value="APROBADO">🔷 2. Aprobados (Emitidos a Proveedor)</option>
-                  <option value="REGISTRADA">✅ 3. Recibidos en Almacén (Stock OK)</option>
-                  <option value="ANULADA">❌ Anulados / Rechazados</option>
+                  <option value="SOLICITADO">⏳ Enviados (Pendientes en Almacén)</option>
+                  <option value="REGISTRADA">✅ Verificados y en Stock</option>
+                  <option value="ANULADA">❌ Anulados</option>
                 </select>
 
                 {isGlobalAdmin ? (
@@ -2018,12 +2014,12 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                     <tr>
                       <th className="px-5 py-3.5">Orden / Comprobante</th>
                       <th className="px-5 py-3.5">Proveedor Mayorista</th>
-                      <th className="px-5 py-3.5">Fecha</th>
+                      <th className="px-5 py-3.5">Responsables (Pidió / Recibió)</th>
                       <th className="px-5 py-3.5">Sede Destino</th>
                       <th className="px-5 py-3.5">Ítems</th>
                       <th className="px-5 py-3.5 text-right">Total (S/)</th>
                       <th className="px-5 py-3.5 text-center">Estado Logístico</th>
-                      <th className="px-5 py-3.5 text-right">Acciones de Almacén</th>
+                      <th className="px-5 py-3.5 text-right">Acciones</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-slate-700">
@@ -2059,7 +2055,22 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                               <p className="font-semibold text-slate-800">{compra.proveedorRazonSocial}</p>
                               <p className="text-[10px] text-slate-400">RUC: {compra.proveedorRuc}</p>
                             </td>
-                            <td className="px-5 py-3.5 text-slate-600">{compra.fecha}</td>
+                            <td className="px-5 py-3.5">
+                              <p className="text-[11px] font-semibold text-slate-800">
+                                <span className="text-slate-400 font-normal">Pidió:</span> {compra.compradorNombre}
+                              </p>
+                              <p className="text-[10px] text-slate-400">{compra.fecha}</p>
+                              {compra.recepcionadoPor ? (
+                                <p className="text-[11px] font-bold text-emerald-700 mt-1">
+                                  <span className="font-normal text-emerald-600">Recibió:</span> {compra.recepcionadoPor}
+                                  {compra.fechaRecepcion && (
+                                    <span className="block text-[9px] font-normal text-slate-400">{compra.fechaRecepcion}</span>
+                                  )}
+                                </p>
+                              ) : !isAnulada ? (
+                                <p className="text-[10px] text-amber-600 mt-0.5 italic">Recibió: Pendiente en Almacén</p>
+                              ) : null}
+                            </td>
                             <td className="px-5 py-3.5">
                               <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-medium text-[#00346F]">
                                 <Store className="h-3 w-3" />
@@ -2244,11 +2255,9 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                     </span>
                     <span className="text-xs font-bold text-slate-500">
                       •{' '}
-                      {selectedCompraDetail.estado === 'SOLICITADO'
-                        ? '1. Requerimiento / Solicitud de Compra'
-                        : selectedCompraDetail.estado === 'APROBADO'
-                        ? '2. Orden de Compra Oficial (Aprobada)'
-                        : '3. Comprobante de Recepción en Almacén'}
+                      {selectedCompraDetail.estado === 'REGISTRADA'
+                        ? 'Comprobante de Recepción en Almacén'
+                        : 'Orden de Compra Oficial'}
                     </span>
                   </div>
                   <h3 className="mt-2 text-2xl font-black text-[#0B1C30]">
@@ -2261,22 +2270,18 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                   <p className="text-sm font-black text-[#00346F]">{selectedCompraDetail.sucursalDestino}</p>
                   <span
                     className={`mt-1 inline-block px-2.5 py-1 rounded-full text-[10px] font-bold ${
-                      selectedCompraDetail.estado === 'SOLICITADO'
+                      selectedCompraDetail.estado === 'SOLICITADO' || selectedCompraDetail.estado === 'APROBADO'
                         ? 'bg-amber-100 text-amber-800 border border-amber-300'
-                        : selectedCompraDetail.estado === 'APROBADO'
-                        ? 'bg-blue-100 text-blue-800 border border-blue-300'
                         : selectedCompraDetail.estado === 'ANULADA'
                         ? 'bg-rose-100 text-rose-800'
                         : 'bg-emerald-100 text-emerald-800'
                     }`}
                   >
-                    {selectedCompraDetail.estado === 'SOLICITADO'
-                      ? '⏳ 1. SOLICITADO (Por Aprobar)'
-                      : selectedCompraDetail.estado === 'APROBADO'
-                      ? '🔷 2. APROBADO (Emitido a Proveedor)'
+                    {selectedCompraDetail.estado === 'SOLICITADO' || selectedCompraDetail.estado === 'APROBADO'
+                      ? '⏳ ENVIADO (Pendiente en Almacén)'
                       : selectedCompraDetail.estado === 'ANULADA'
-                      ? '❌ ANULADO / RECHAZADO'
-                      : '✅ 3. RECEPCIONADO EN ALMACÉN'}
+                      ? '❌ ANULADO'
+                      : '✅ VERIFICADO Y EN STOCK'}
                   </span>
                   {selectedCompraDetail.docFisicoRecepcion && (
                     <p className="text-[10px] text-emerald-700 font-bold mt-1">
@@ -2301,15 +2306,19 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                 </div>
                 <div className="text-right border-l border-slate-200 pl-3">
                   <p className="text-[10px] uppercase font-bold text-slate-400">Trazabilidad & Responsables</p>
-                  <p className="font-bold text-slate-800 mt-0.5">Solicitante: {selectedCompraDetail.compradorNombre}</p>
-                  {selectedCompraDetail.aprobadoPor && (
-                    <p className="text-blue-700 font-bold text-[11px] mt-0.5">
-                      Aprobó: {selectedCompraDetail.aprobadoPor}
+                  <p className="font-bold text-slate-800 mt-0.5">Pidió: {selectedCompraDetail.compradorNombre}</p>
+                  {selectedCompraDetail.recepcionadoPor ? (
+                    <p className="text-emerald-700 font-bold text-[11px] mt-1">
+                      Recibió en Almacén: {selectedCompraDetail.recepcionadoPor}
+                      {selectedCompraDetail.fechaRecepcion && (
+                        <span className="block text-[10px] font-normal text-slate-500">
+                          {selectedCompraDetail.fechaRecepcion}
+                        </span>
+                      )}
                     </p>
-                  )}
-                  {selectedCompraDetail.recepcionadoPor && (
-                    <p className="text-emerald-700 font-bold text-[11px] mt-0.5">
-                      Recepcionó: {selectedCompraDetail.recepcionadoPor}
+                  ) : (
+                    <p className="text-amber-700 text-[11px] mt-1 italic">
+                      Recibió en Almacén: Pendiente de verificación
                     </p>
                   )}
                   <p className="text-slate-400 text-[10px] mt-2">MG Solutions Group • Sistema ERP</p>

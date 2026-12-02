@@ -432,6 +432,7 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
                 <tr>
                   <th className="px-5 py-3.5">Orden / Comprobante</th>
                   <th className="px-5 py-3.5">Proveedor</th>
+                  <th className="px-5 py-3.5">Responsables (Pidió / Recibió)</th>
                   <th className="px-5 py-3.5">Sede Destino</th>
                   <th className="px-5 py-3.5">Productos Esperados</th>
                   <th className="px-5 py-3.5 text-center">Estado en Almacén</th>
@@ -441,7 +442,7 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
               <tbody className="divide-y divide-slate-100">
                 {filteredCompras.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="py-12 text-center text-slate-400">
+                    <td colSpan={7} className="py-12 text-center text-slate-400">
                       <Package className="mx-auto h-8 w-8 text-slate-300 mb-2" />
                       <p className="font-bold text-slate-600">No hay pedidos en esta vista</p>
                       <p className="text-[11px] mt-0.5">
@@ -468,6 +469,21 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
                         <td className="px-5 py-3.5">
                           <p className="font-bold text-slate-800">{c.proveedorRazonSocial}</p>
                           <p className="text-[10px] font-mono text-slate-500">RUC: {c.proveedorRuc}</p>
+                        </td>
+                        <td className="px-5 py-3.5">
+                          <p className="text-[11px] font-semibold text-slate-800">
+                            <span className="font-normal text-slate-400">Pidió:</span> {c.compradorNombre}
+                          </p>
+                          {c.recepcionadoPor ? (
+                            <p className="text-[11px] font-bold text-emerald-700 mt-0.5">
+                              <span className="font-normal text-emerald-600">Recibió:</span> {c.recepcionadoPor}
+                              {c.fechaRecepcion && (
+                                <span className="block text-[9px] font-normal text-slate-400">{c.fechaRecepcion}</span>
+                              )}
+                            </p>
+                          ) : c.estado !== 'ANULADA' ? (
+                            <p className="text-[10px] text-amber-600 italic mt-0.5">Recibió: Pendiente</p>
+                          ) : null}
                         </td>
                         <td className="px-5 py-3.5">
                           <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#00346F]">
@@ -843,6 +859,31 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
                 Proveedor: <strong>{detailCompra.proveedorRazonSocial}</strong> (RUC: {detailCompra.proveedorRuc})
               </p>
               <p className="text-slate-500">Sede destino: <strong>{detailCompra.sucursalDestino}</strong></p>
+              <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-xl bg-slate-50 border border-slate-200 p-3 text-[11px]">
+                <div>
+                  <span className="text-[10px] font-bold uppercase text-slate-400 block">Pedido emitido por</span>
+                  <strong className="text-slate-800">{detailCompra.compradorNombre}</strong>
+                  <span className="block text-[10px] text-slate-400">{detailCompra.fecha}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] font-bold uppercase text-slate-400 block">Verificado / Recibido en Almacén</span>
+                  {detailCompra.recepcionadoPor ? (
+                    <>
+                      <strong className="text-emerald-700">{detailCompra.recepcionadoPor}</strong>
+                      {detailCompra.fechaRecepcion && (
+                        <span className="block text-[10px] text-slate-400">{detailCompra.fechaRecepcion}</span>
+                      )}
+                    </>
+                  ) : (
+                    <span className="text-amber-700 italic">Pendiente de recepción</span>
+                  )}
+                </div>
+                {detailCompra.docFisicoRecepcion && (
+                  <div className="sm:col-span-2 pt-1 border-t border-slate-200 text-emerald-800 font-bold">
+                    {detailCompra.docFisicoRecepcion}
+                  </div>
+                )}
+              </div>
             </div>
             <div className="overflow-hidden rounded-xl border border-slate-200">
               <table className="w-full text-left">

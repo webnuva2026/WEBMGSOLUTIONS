@@ -419,6 +419,7 @@ export interface Compra {
   estado: 'SOLICITADO' | 'APROBADO' | 'REGISTRADA' | 'ANULADA';
   aprobadoPor?: string;
   recepcionadoPor?: string;
+  fechaRecepcion?: string;
   docFisicoRecepcion?: string;
   destinoPedido?: 'VENTA' | 'SERVICIO_TALLER' | 'MIXTO';
   observaciones?: string;
