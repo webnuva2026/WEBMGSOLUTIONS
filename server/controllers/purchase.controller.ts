@@ -667,6 +667,8 @@ export async function recepcionarCompra(req: AuthenticatedRequest, res: Response
       codigoComprobante,
       tipoDocumentoRecepcion = 'GUIA_REMISION',
       numeroDocumentoRecepcion = '',
+      numeroGuiaRemision = '',
+      numeroFactura = '',
       observacionesRecepcion = '',
       seriesPorProducto = {}, // Record<number, string[]>
       preciosVentaPorProducto = {}, // Record<number, number>
@@ -835,9 +837,20 @@ export async function recepcionarCompra(req: AuthenticatedRequest, res: Response
     }
 
     const receiverName = req.user?.nombre || req.user?.username || 'Almacenero';
+    const cleanGuia = String(numeroGuiaRemision || '').trim().toUpperCase();
+    const cleanFactura = String(numeroFactura || '').trim().toUpperCase();
+    const docParts: string[] = [];
+    if (cleanGuia) docParts.push(`GUÍA Nº ${cleanGuia}`);
+    if (cleanFactura) docParts.push(`FACTURA Nº ${cleanFactura}`);
+
+    const fallbackDocNum = String(numeroDocumentoRecepcion || codigoComprobante || '').trim().toUpperCase();
     const docTipoLabel = tipoDocumentoRecepcion === 'FACTURA' ? 'FACTURA' : 'GUÍA DE REMISIÓN';
-    const docNumClean = String(numeroDocumentoRecepcion || codigoComprobante || '').trim().toUpperCase();
-    const docTag = docNumClean ? `[Doc Físico: ${docTipoLabel} Nº ${docNumClean}]` : '';
+    const docTag =
+      docParts.length > 0
+        ? `[Doc Físico: ${docParts.join(' | ')}]`
+        : fallbackDocNum
+        ? `[Doc Físico: ${docTipoLabel} Nº ${fallbackDocNum}]`
+        : '';
 
     const prevCleanObs = rawObs
       .replace(/^\[PEDIDO_SOLICITADO\]\s*/i, '')
@@ -846,7 +859,7 @@ export async function recepcionarCompra(req: AuthenticatedRequest, res: Response
     const finalObs = `[RECIBIDO_ALMACEN] ${docTag} [Recepcionado por: ${receiverName} - ${new Date().toLocaleString('es-PE')}] ${prevCleanObs}${
       observacionesRecepcion.trim() ? ` | Recepción: ${observacionesRecepcion.trim()}` : ''
     }`;
-    const finalCodigo = docNumClean || cmp.codigo;
+    const finalCodigo = cleanFactura || cleanGuia || fallbackDocNum || cmp.codigo;
 
     await connection.query(
       'UPDATE compras SET codigo = ?, observaciones = ?, updated_at = NOW() WHERE id = ?',

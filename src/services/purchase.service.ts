@@ -154,6 +154,8 @@ export const purchaseService = {
       codigoComprobante?: string;
       tipoDocumentoRecepcion?: 'GUIA_REMISION' | 'FACTURA';
       numeroDocumentoRecepcion?: string;
+      numeroGuiaRemision?: string;
+      numeroFactura?: string;
       observacionesRecepcion?: string;
       seriesPorProducto?: Record<number, string[]>;
       preciosVentaPorProducto?: Record<number, number>;

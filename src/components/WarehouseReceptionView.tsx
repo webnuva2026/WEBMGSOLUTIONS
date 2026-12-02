@@ -44,8 +44,8 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
   // Modal de Verificación Física y Cotejo contra Orden de Compra
   const [verifyingCompra, setVerifyingCompra] = useState<Compra | null>(null);
   const [comprobanteVerificado, setComprobanteVerificado] = useState(false);
-  const [tipoDocLlegada, setTipoDocLlegada] = useState<'GUIA_REMISION' | 'FACTURA'>('GUIA_REMISION');
-  const [numeroDocLlegada, setNumeroDocLlegada] = useState('');
+  const [numeroGuiaRemision, setNumeroGuiaRemision] = useState('');
+  const [numeroFactura, setNumeroFactura] = useState('');
   const [obsVerificacion, setObsVerificacion] = useState('');
   const [seriesMap, setSeriesMap] = useState<Record<number, string[]>>({});
   const [singleSerieInput, setSingleSerieInput] = useState<Record<number, string>>({});
@@ -143,8 +143,8 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
     setVerifyingCompra(compra);
     setComprobanteVerificado(false);
     setConfirmReject(false);
-    setTipoDocLlegada('GUIA_REMISION');
-    setNumeroDocLlegada('');
+    setNumeroGuiaRemision('');
+    setNumeroFactura('');
     setObsVerificacion('');
 
     const initSeries: Record<number, string[]> = {};
@@ -221,11 +221,32 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
       return;
     }
 
-    const cleanDocNum = numeroDocLlegada.trim().toUpperCase();
-    if (!cleanDocNum || !/^[A-Z0-9]{2,6}-[0-9]{3,10}$/.test(cleanDocNum)) {
+    const cleanGuia = numeroGuiaRemision.trim().toUpperCase();
+    const cleanFactura = numeroFactura.trim().toUpperCase();
+    const docFormatRegex = /^[A-Z0-9]{2,6}-[0-9]{3,10}$/;
+
+    if (!cleanGuia && !cleanFactura) {
       onShowToast(
-        'Documento inválido',
-        'Ingresa un N° de Guía o Factura real con formato SERIE-CORRELATIVO (ej: T001-000123, GR01-000492 o F001-002849).',
+        'Falta documento de llegada',
+        'Ingresa al menos el N° de Guía de Remisión (ej: T001-000492) o el N° de Factura (ej: F001-002849).',
+        'warning'
+      );
+      return;
+    }
+
+    if (cleanGuia && !docFormatRegex.test(cleanGuia)) {
+      onShowToast(
+        'Guía de Remisión inválida',
+        'El N° de Guía de Remisión debe tener formato SERIE-CORRELATIVO (ej: T001-000492 o GR01-000123).',
+        'warning'
+      );
+      return;
+    }
+
+    if (cleanFactura && !docFormatRegex.test(cleanFactura)) {
+      onShowToast(
+        'Factura inválida',
+        'El N° de Factura debe tener formato SERIE-CORRELATIVO (ej: F001-002849).',
         'warning'
       );
       return;
@@ -252,10 +273,13 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
 
     setIsSubmitting(true);
     try {
+      const primaryDoc = cleanFactura || cleanGuia;
       const res = await purchaseService.recepcionarCompra(verifyingCompra.id, {
-        codigoComprobante: numeroDocLlegada.trim().toUpperCase(),
-        tipoDocumentoRecepcion: tipoDocLlegada,
-        numeroDocumentoRecepcion: numeroDocLlegada.trim().toUpperCase(),
+        codigoComprobante: primaryDoc,
+        tipoDocumentoRecepcion: cleanFactura ? 'FACTURA' : 'GUIA_REMISION',
+        numeroDocumentoRecepcion: primaryDoc,
+        numeroGuiaRemision: cleanGuia || undefined,
+        numeroFactura: cleanFactura || undefined,
         observacionesRecepcion: obsVerificacion.trim(),
         seriesPorProducto: seriesMap,
         preciosVentaPorProducto: Object.fromEntries(
@@ -370,33 +394,30 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
             <button
               type="button"
               onClick={() => setFilterStatus('PENDIENTES')}
-              className={`rounded-xl px-3 py-2 text-xs font-bold transition cursor-pointer ${
-                filterStatus === 'PENDIENTES'
-                  ? 'bg-amber-600 text-white shadow-xs'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-              }`}
+              className={`rounded-xl px-3 py-2 text-xs font-bold transition cursor-pointer ${filterStatus === 'PENDIENTES'
+                ? 'bg-amber-600 text-white shadow-xs'
+                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
             >
               ⏳ Pendientes ({pendingOrders.length})
             </button>
             <button
               type="button"
               onClick={() => setFilterStatus('RECIBIDOS')}
-              className={`rounded-xl px-3 py-2 text-xs font-bold transition cursor-pointer ${
-                filterStatus === 'RECIBIDOS'
-                  ? 'bg-emerald-600 text-white shadow-xs'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-              }`}
+              className={`rounded-xl px-3 py-2 text-xs font-bold transition cursor-pointer ${filterStatus === 'RECIBIDOS'
+                ? 'bg-emerald-600 text-white shadow-xs'
+                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
             >
               ✅ Verificados ({receivedOrders.length})
             </button>
             <button
               type="button"
               onClick={() => setFilterStatus('TODOS')}
-              className={`rounded-xl px-3 py-2 text-xs font-bold transition cursor-pointer ${
-                filterStatus === 'TODOS'
-                  ? 'bg-[#00346F] text-white shadow-xs'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-              }`}
+              className={`rounded-xl px-3 py-2 text-xs font-bold transition cursor-pointer ${filterStatus === 'TODOS'
+                ? 'bg-[#00346F] text-white shadow-xs'
+                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
             >
               Todos ({scopedCompras.length})
             </button>
@@ -437,9 +458,8 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
                     return (
                       <tr
                         key={c.id}
-                        className={`transition-colors ${
-                          isPending ? 'bg-amber-50/25 hover:bg-amber-50/50' : 'hover:bg-slate-50/70'
-                        }`}
+                        className={`transition-colors ${isPending ? 'bg-amber-50/25 hover:bg-amber-50/50' : 'hover:bg-slate-50/70'
+                          }`}
                       >
                         <td className="px-5 py-3.5">
                           <span className="font-mono text-sm font-black text-[#00346F]">{c.codigoComprobante}</span>
@@ -465,19 +485,18 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
                         </td>
                         <td className="px-5 py-3.5 text-center">
                           <span
-                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-bold ${
-                              c.estado === 'ANULADA'
-                                ? 'bg-rose-100 text-rose-700'
-                                : isPending
+                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-bold ${c.estado === 'ANULADA'
+                              ? 'bg-rose-100 text-rose-700'
+                              : isPending
                                 ? 'bg-amber-100 text-amber-800 border border-amber-300'
                                 : 'bg-emerald-100 text-emerald-700'
-                            }`}
+                              }`}
                           >
                             {c.estado === 'ANULADA'
                               ? '❌ Rechazado / Anulado'
                               : isPending
-                              ? '⏳ Pendiente de Verificación'
-                              : '✅ Aprobado y en Stock'}
+                                ? '⏳ Pendiente de Verificación'
+                                : '✅ Aprobado y en Stock'}
                           </span>
                           {c.recepcionadoPor && (
                             <p className="text-[9px] text-emerald-700 mt-0.5 font-medium">
@@ -585,40 +604,47 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
                 </label>
               </div>
 
-              {/* Paso 2: Documento físico de llegada (Guía / Factura) */}
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">Documento de Llegada *</label>
-                  <select
-                    value={tipoDocLlegada}
-                    onChange={(e) => setTipoDocLlegada(e.target.value as 'GUIA_REMISION' | 'FACTURA')}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800 focus:border-emerald-600 outline-none"
-                  >
-                    <option value="GUIA_REMISION">📄 Guía de Remisión</option>
-                    <option value="FACTURA">🧾 Factura de Compra</option>
-                  </select>
+              {/* Paso 2: Documentos físicos de llegada separados (Guía de Remisión + Factura) */}
+              <div className="space-y-2">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">
+                      N° Guía de Remisión <span className="font-normal text-slate-400">(Traslado)</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={numeroGuiaRemision}
+                      onChange={(e) => setNumeroGuiaRemision(e.target.value.toUpperCase())}
+                      placeholder="Ej. T001-000492"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono font-bold uppercase text-slate-800 focus:border-emerald-600 outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">
+                      N° Factura del Proveedor <span className="font-normal text-slate-400">(Pago)</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={numeroFactura}
+                      onChange={(e) => setNumeroFactura(e.target.value.toUpperCase())}
+                      placeholder="Ej. F001-002849"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono font-bold uppercase text-slate-800 focus:border-emerald-600 outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">Conformidad / Nota</label>
+                    <input
+                      type="text"
+                      value={obsVerificacion}
+                      onChange={(e) => setObsVerificacion(e.target.value)}
+                      placeholder="Empaques conformes..."
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-slate-800 focus:border-emerald-600 outline-none"
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">N° Guía / Factura *</label>
-                  <input
-                    type="text"
-                    required
-                    value={numeroDocLlegada}
-                    onChange={(e) => setNumeroDocLlegada(e.target.value.toUpperCase())}
-                    placeholder={tipoDocLlegada === 'GUIA_REMISION' ? 'Ej. T001-000492' : 'Ej. F001-002849'}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono font-bold uppercase text-slate-800 focus:border-emerald-600 outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">Conformidad / Nota</label>
-                  <input
-                    type="text"
-                    value={obsVerificacion}
-                    onChange={(e) => setObsVerificacion(e.target.value)}
-                    placeholder="Empaques conformes..."
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-slate-800 focus:border-emerald-600 outline-none"
-                  />
-                </div>
+                <p className="text-[10px] text-slate-500">
+                  Registra la <strong>Guía de Remisión</strong> (sustenta el traslado físico), la <strong>Factura</strong> (comprobante tributario), o <strong>ambos</strong> si llegaron juntos. Al menos uno es obligatorio.
+                </p>
               </div>
 
               {/* Paso 3: Verificación de Productos y Números de Serie */}
@@ -634,9 +660,8 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
                   return (
                     <div
                       key={it.productoId}
-                      className={`rounded-xl border p-4 space-y-3 ${
-                        complete ? 'border-emerald-300 bg-emerald-50/30' : 'border-slate-200 bg-slate-50'
-                      }`}
+                      className={`rounded-xl border p-4 space-y-3 ${complete ? 'border-emerald-300 bg-emerald-50/30' : 'border-slate-200 bg-slate-50'
+                        }`}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div>
@@ -653,9 +678,8 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
                             +{it.cantidad} un.
                           </span>
                           <p
-                            className={`text-[10px] font-bold mt-1 ${
-                              complete ? 'text-emerald-700' : 'text-amber-700'
-                            }`}
+                            className={`text-[10px] font-bold mt-1 ${complete ? 'text-emerald-700' : 'text-amber-700'
+                              }`}
                           >
                             Series: {list.length} / {it.cantidad}
                           </p>

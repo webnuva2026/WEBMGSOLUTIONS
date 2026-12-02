@@ -8032,6 +8032,8 @@ async function recepcionarCompra(req, res) {
       codigoComprobante,
       tipoDocumentoRecepcion = "GUIA_REMISION",
       numeroDocumentoRecepcion = "",
+      numeroGuiaRemision = "",
+      numeroFactura = "",
       observacionesRecepcion = "",
       seriesPorProducto = {},
       // Record<number, string[]>
@@ -8168,12 +8170,17 @@ async function recepcionarCompra(req, res) {
       }
     }
     const receiverName = req.user?.nombre || req.user?.username || "Almacenero";
+    const cleanGuia = String(numeroGuiaRemision || "").trim().toUpperCase();
+    const cleanFactura = String(numeroFactura || "").trim().toUpperCase();
+    const docParts = [];
+    if (cleanGuia) docParts.push(`GU\xCDA N\xBA ${cleanGuia}`);
+    if (cleanFactura) docParts.push(`FACTURA N\xBA ${cleanFactura}`);
+    const fallbackDocNum = String(numeroDocumentoRecepcion || codigoComprobante || "").trim().toUpperCase();
     const docTipoLabel = tipoDocumentoRecepcion === "FACTURA" ? "FACTURA" : "GU\xCDA DE REMISI\xD3N";
-    const docNumClean = String(numeroDocumentoRecepcion || codigoComprobante || "").trim().toUpperCase();
-    const docTag = docNumClean ? `[Doc F\xEDsico: ${docTipoLabel} N\xBA ${docNumClean}]` : "";
+    const docTag = docParts.length > 0 ? `[Doc F\xEDsico: ${docParts.join(" | ")}]` : fallbackDocNum ? `[Doc F\xEDsico: ${docTipoLabel} N\xBA ${fallbackDocNum}]` : "";
     const prevCleanObs = rawObs.replace(/^\[PEDIDO_SOLICITADO\]\s*/i, "").replace(/^\[PEDIDO_APROBADO\]\s*/i, "").trim();
     const finalObs = `[RECIBIDO_ALMACEN] ${docTag} [Recepcionado por: ${receiverName} - ${(/* @__PURE__ */ new Date()).toLocaleString("es-PE")}] ${prevCleanObs}${observacionesRecepcion.trim() ? ` | Recepci\xF3n: ${observacionesRecepcion.trim()}` : ""}`;
-    const finalCodigo = docNumClean || cmp.codigo;
+    const finalCodigo = cleanFactura || cleanGuia || fallbackDocNum || cmp.codigo;
     await connection.query(
       "UPDATE compras SET codigo = ?, observaciones = ?, updated_at = NOW() WHERE id = ?",
       [finalCodigo, finalObs, compraId]
