@@ -43,7 +43,7 @@ const PRIORIDAD_INV_MAP: Record<number, 'NORMAL' | 'ALTA' | 'URGENTE'> = {
   3: 'URGENTE',
 };
 
-// Crear tabla de bitácora si no existe para almacenar el historial completo de avances y presupuestos
+// Crear tabla de bitácora y columnas extendidas de recepción en ordenes_servicio si no existen
 async function initWorkshopBitacoraTable(): Promise<void> {
   try {
     await pool.query(`
@@ -60,6 +60,28 @@ async function initWorkshopBitacoraTable(): Promise<void> {
         INDEX idx_orden_bitacora_orden (orden_id)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
+
+    // Asegurar columnas de recepción y adelanto en ordenes_servicio
+    const colsToEnsure: { name: string; ddl: string }[] = [
+      { name: 'adelanto_pagado', ddl: 'ADD COLUMN adelanto_pagado DECIMAL(10,2) NOT NULL DEFAULT 0.00' },
+      { name: 'estado_estetico', ddl: 'ADD COLUMN estado_estetico VARCHAR(255) NULL' },
+      { name: 'password_equipo', ddl: 'ADD COLUMN password_equipo VARCHAR(120) NULL' },
+      { name: 'especificaciones_ingreso', ddl: 'ADD COLUMN especificaciones_ingreso TEXT NULL' },
+    ];
+    for (const col of colsToEnsure) {
+      try {
+        const [exists] = await pool.query<RowDataPacket[]>(
+          `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+           WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'ordenes_servicio' AND COLUMN_NAME = ?`,
+          [col.name]
+        );
+        if (exists.length === 0) {
+          await pool.query(`ALTER TABLE ordenes_servicio ${col.ddl}`);
+        }
+      } catch (colErr) {
+        console.warn(`No se pudo asegurar columna ${col.name} en ordenes_servicio:`, colErr);
+      }
+    }
   } catch (err) {
     console.warn('initWorkshopBitacoraTable fallback:', err);
   }
@@ -99,6 +121,10 @@ export async function getOrdenes(req: Request, res: Response): Promise<void> {
         os.diagnostico,
         os.solucion,
         os.costo_servicio AS costoTotal,
+        COALESCE(os.adelanto_pagado, 0) AS adelantoPagado,
+        os.estado_estetico AS estadoEstetico,
+        os.password_equipo AS passwordEquipo,
+        os.especificaciones_ingreso AS especificacionesIngreso,
         os.estado_orden_id AS estadoOrdenId,
         eos.codigo AS estadoCodigo,
         eos.nombre AS estadoNombre,
@@ -221,7 +247,10 @@ export async function getOrdenes(req: Request, res: Response): Promise<void> {
       const serviciosManoObra = serviciosMap.get(r.id) || [];
       const costoTotalRepuestos = repuestos.reduce((sum: number, x: any) => sum + (Number(x.total) || 0), 0);
       const costoTotalManoObra = serviciosManoObra.reduce((sum: number, x: any) => sum + (Number(x.precio) || 0), 0);
-      const costoTotal = Number(r.costoTotal) || (costoTotalRepuestos + costoTotalManoObra);
+      const sumItems = costoTotalRepuestos + costoTotalManoObra;
+      const costoTotal = sumItems > 0 ? sumItems : (Number(r.costoTotal) || 0);
+      const adelantoPagado = Number(r.adelantoPagado) || 0;
+      const saldoPendiente = Math.max(0, costoTotal - adelantoPagado);
 
       const dbBitacora = bitacorasMap.get(r.id) || [];
       const bitacoraFinal = dbBitacora.length > 0 ? dbBitacora : [
@@ -248,10 +277,11 @@ export async function getOrdenes(req: Request, res: Response): Promise<void> {
         marca: r.marca || 'GENÉRICO',
         modelo: r.modelo || 'Estándar',
         numeroSerie: r.numeroSerie || 'S/N',
-        passwordEquipo: 'No aplica',
+        passwordEquipo: r.passwordEquipo ? String(r.passwordEquipo).trim() : 'No aplica',
         accesoriosDejados: accesoriosArr,
         fallaReportada: r.fallaReportada || 'Revisión preventiva',
-        estadoEstetico: 'Buen estado general',
+        estadoEstetico: r.estadoEstetico ? String(r.estadoEstetico).trim() : 'No especificado',
+        especificacionesIngreso: r.especificacionesIngreso ? String(r.especificacionesIngreso).trim() : '',
         sucursalId: r.sucursalId || 1,
         sucursalNombre: r.sucursalNombre || 'Principal - Chiclayo Centro',
         prioridad: (PRIORIDAD_INV_MAP[r.prioridadId] || 'NORMAL') as 'NORMAL' | 'ALTA' | 'URGENTE',
@@ -269,8 +299,8 @@ export async function getOrdenes(req: Request, res: Response): Promise<void> {
         costoTotalRepuestos,
         costoTotalManoObra,
         costoTotal,
-        adelantoPagado: 0,
-        saldoPendiente: costoTotal,
+        adelantoPagado,
+        saldoPendiente,
         bitacora: bitacoraFinal,
         comunicaciones: [],
         garantiaDias: r.codigo.startsWith('GAR') ? 180 : 90,
@@ -297,12 +327,16 @@ export async function createOrden(req: AuthenticatedRequest, res: Response): Pro
       marca,
       modelo,
       numeroSerie,
-      accesorios = 'Cargador original',
+      accesorios = 'Solo equipo',
       fallaReportada,
       prioridad = 'NORMAL',
       tecnicoId,
       esGarantia = false,
       costoServicio = 0,
+      adelantoPagado = 0,
+      estadoEstetico = '',
+      passwordEquipo = '',
+      especificacionesIngreso = '',
       observaciones = '',
     } = req.body;
 
@@ -380,12 +414,15 @@ export async function createOrden(req: AuthenticatedRequest, res: Response): Pro
       : (req.user?.sucursalId || 1);
 
     // 5. Insertar en `ordenes_servicio`
+    const finalAdelanto = esGarantia ? 0 : Math.max(0, Number(adelantoPagado) || 0);
+    const finalCostoServicio = esGarantia ? 0 : Math.max(0, Number(costoServicio) || 0);
     const [ordenRes] = await connection.query<ResultSetHeader>(
       `INSERT INTO ordenes_servicio (
         codigo, cliente_id, sucursal_id, equipo_id, usuario_recibe_id, usuario_tecnico_id,
-        descripcion_falla, costo_servicio, estado_orden_id, prioridad_id,
+        descripcion_falla, costo_servicio, adelanto_pagado, estado_estetico, password_equipo,
+        especificaciones_ingreso, estado_orden_id, prioridad_id,
         fecha_ingreso, fecha_promesa, observaciones
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, NOW(), DATE_ADD(NOW(), INTERVAL 2 DAY), ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, NOW(), DATE_ADD(NOW(), INTERVAL 2 DAY), ?)`,
       [
         codigoOrden,
         finalClienteId,
@@ -394,7 +431,11 @@ export async function createOrden(req: AuthenticatedRequest, res: Response): Pro
         recepcionadoPorId,
         finalTecnicoId,
         fallaReportada ? String(fallaReportada).trim() : 'Revisión general del equipo',
-        Number(costoServicio) || 0,
+        finalCostoServicio,
+        finalAdelanto,
+        estadoEstetico ? String(estadoEstetico).trim() : null,
+        passwordEquipo ? String(passwordEquipo).trim() : null,
+        especificacionesIngreso ? String(especificacionesIngreso).trim() : null,
         prioridadId,
         observaciones ? String(observaciones).trim() : null,
       ]
@@ -403,6 +444,17 @@ export async function createOrden(req: AuthenticatedRequest, res: Response): Pro
     // 6. Registrar entrada inicial en `orden_bitacora`
     try {
       const autorInit = req.user?.nombreCompleto || 'Recepción';
+      const extraDetalle: string[] = [];
+      if (especificacionesIngreso && String(especificacionesIngreso).trim()) {
+        extraDetalle.push(`Specs: ${String(especificacionesIngreso).trim()}`);
+      }
+      if (estadoEstetico && String(estadoEstetico).trim()) {
+        extraDetalle.push(`Estado estético: ${String(estadoEstetico).trim()}`);
+      }
+      if (finalAdelanto > 0) {
+        extraDetalle.push(`Adelanto en caja: S/ ${finalAdelanto.toFixed(2)}`);
+      }
+      const descBitacora = `Equipo ingresado con motivo / falla: "${fallaReportada ? String(fallaReportada).trim() : 'Revisión general'}".${extraDetalle.length > 0 ? ' ' + extraDetalle.join(' | ') + '.' : ''}`;
       await connection.query(
         `INSERT INTO orden_bitacora (orden_id, usuario_id, autor_nombre, autor_rol, titulo, descripcion, estado_nuevo, fecha)
          VALUES (?, ?, ?, 'RECEPCION', 'Ingreso al Taller', ?, 'RECEPCIONADO', NOW())`,
@@ -410,7 +462,7 @@ export async function createOrden(req: AuthenticatedRequest, res: Response): Pro
           ordenRes.insertId,
           recepcionadoPorId,
           autorInit,
-          `Equipo ingresado con motivo / falla: "${fallaReportada ? String(fallaReportada).trim() : 'Revisión general'}".`,
+          descBitacora,
         ]
       );
     } catch (bitErr) {
@@ -874,6 +926,10 @@ export async function getTrackingPublico(req: Request, res: Response): Promise<v
         os.diagnostico,
         os.solucion,
         os.costo_servicio AS costoTotal,
+        COALESCE(os.adelanto_pagado, 0) AS adelantoPagado,
+        os.estado_estetico AS estadoEstetico,
+        os.password_equipo AS passwordEquipo,
+        os.especificaciones_ingreso AS especificacionesIngreso,
         os.estado_orden_id AS estadoOrdenId,
         eos.codigo AS estadoCodigo,
         eos.nombre AS estadoNombre,
@@ -935,7 +991,10 @@ export async function getTrackingPublico(req: Request, res: Response): Promise<v
 
     const costoTotalRepuestos = repuestos.reduce((sum: number, x: any) => sum + (Number(x.total) || 0), 0);
     const costoTotalManoObra = serviciosManoObra.reduce((sum: number, x: any) => sum + (Number(x.precio) || 0), 0);
-    const costoTotal = Number(r.costoTotal) || (costoTotalRepuestos + costoTotalManoObra);
+    const sumItems = costoTotalRepuestos + costoTotalManoObra;
+    const costoTotal = sumItems > 0 ? sumItems : (Number(r.costoTotal) || 0);
+    const adelantoPagado = Number(r.adelantoPagado) || 0;
+    const saldoPendiente = Math.max(0, costoTotal - adelantoPagado);
 
     const accesoriosArr = r.accesorios
       ? (typeof r.accesorios === 'string' && r.accesorios.includes(',')
@@ -994,10 +1053,11 @@ export async function getTrackingPublico(req: Request, res: Response): Promise<v
       marca: r.marca || 'GENÉRICO',
       modelo: r.modelo || 'Estándar',
       numeroSerie: r.numeroSerie || 'S/N',
-      passwordEquipo: 'No aplica',
+      passwordEquipo: r.passwordEquipo ? String(r.passwordEquipo).trim() : 'No aplica',
       accesoriosDejados: accesoriosArr,
       fallaReportada: r.fallaReportada || 'Revisión preventiva',
-      estadoEstetico: 'Buen estado general',
+      estadoEstetico: r.estadoEstetico ? String(r.estadoEstetico).trim() : 'No especificado',
+      especificacionesIngreso: r.especificacionesIngreso ? String(r.especificacionesIngreso).trim() : '',
       prioridad: (PRIORIDAD_INV_MAP[r.prioridadId] || 'NORMAL') as any,
       tecnicoId: r.tecnicoId || 1,
       tecnicoNombre: r.tecnicoNombre || 'Especialista Asignado',
@@ -1013,8 +1073,8 @@ export async function getTrackingPublico(req: Request, res: Response): Promise<v
       costoTotalRepuestos,
       costoTotalManoObra,
       costoTotal,
-      adelantoPagado: 0,
-      saldoPendiente: costoTotal,
+      adelantoPagado,
+      saldoPendiente,
       bitacora: bitacoraFinal,
       comunicaciones: [],
       garantiaDias: r.codigo.startsWith('GAR') ? 180 : 90,

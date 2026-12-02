@@ -175,6 +175,7 @@ export interface OrdenServicio {
   comunicaciones: ComunicacionCliente[];
   garantiaDias?: number;
   notasInternas?: string;
+  especificacionesIngreso?: string;
 }
 
 export type TipoDocumentoCliente = 'RUC' | 'DNI' | 'CE' | 'PASAPORTE';

@@ -228,11 +228,43 @@ export const TicketIntakeModal: React.FC<TicketIntakeModalProps> = ({
     };
   }, [isOpen]);
 
-  // Categorías de equipos desde la BD (filtradas para taller)
+  // Categorías de equipos desde la BD (asegurando siempre los 3 tipos base de taller: Laptops, Monitores e Impresoras)
   const categoriasEquipos = useMemo(() => {
     const list = dbCategorias.length > 0 ? dbCategorias : categorias;
     const filtradas = list.filter((c) => c.estado === 'ACTIVO' && c.esEquipoTaller === true);
-    return filtradas.length > 0 ? filtradas : list.filter((c) => c.estado === 'ACTIVO');
+    const baseList = filtradas.length > 0 ? [...filtradas] : list.filter((c) => c.estado === 'ACTIVO');
+
+    const defaultTypes: { id: number; nombre: string; match: (name: string) => boolean }[] = [
+      {
+        id: -1,
+        nombre: 'LAPTOPS & NOTEBOOKS',
+        match: (n) => n.includes('LAPTOP') || n.includes('NOTEBOOK') || n.includes('PC'),
+      },
+      {
+        id: -2,
+        nombre: 'MONITORES',
+        match: (n) => n.includes('MONITOR') || n.includes('PANTALLA'),
+      },
+      {
+        id: -3,
+        nombre: 'IMPRESORAS',
+        match: (n) => n.includes('IMPRESORA') || n.includes('MULTIFUNCIONAL') || n.includes('PRINT'),
+      },
+    ];
+
+    for (const def of defaultTypes) {
+      const exists = baseList.some((c) => def.match(c.nombre.toUpperCase()));
+      if (!exists) {
+        baseList.push({
+          id: def.id,
+          nombre: def.nombre,
+          estado: 'ACTIVO',
+          esEquipoTaller: true,
+        });
+      }
+    }
+
+    return baseList;
   }, [dbCategorias, categorias]);
 
   // Marcas sugeridas en base a la categoría seleccionada
@@ -487,9 +519,9 @@ export const TicketIntakeModal: React.FC<TicketIntakeModalProps> = ({
 
       const detalleContextual =
         tipoEquipoBehavior === 'IMPRESORA'
-          ? `[Impresora: ${impresoraSistema === 'Otros' ? `Otros - ${impresoraSistemaOtro.trim()}` : impresoraSistema}]`
+          ? `Sistema: ${impresoraSistema === 'Otros' ? `Otros - ${impresoraSistemaOtro.trim()}` : impresoraSistema}`
           : tipoEquipoBehavior === 'MONITOR'
-          ? `[Monitor: ${monitorBase} | Conector: ${monitorConector}]`
+          ? `Base: ${monitorBase} | Entrada: ${monitorConector}`
           : '';
 
       const finalPassword =
@@ -497,8 +529,11 @@ export const TicketIntakeModal: React.FC<TicketIntakeModalProps> = ({
           ? 'No aplica'
           : newOrderPassword.trim() || 'Sin clave';
 
+      const finalAdelanto = ingresoModo === 'GARANTIA' ? 0 : Math.max(0, Number(newOrderAdelanto) || 0);
+      const finalEstetico = newOrderEstetico.trim() || 'Sin observaciones estéticas';
+
       const finalObservaciones = detalleContextual
-        ? `${detalleContextual} Recepción ingresada en mostrador por ${currentUser.nombreCompleto}`
+        ? `[${detalleContextual}] Recepción ingresada en mostrador por ${currentUser.nombreCompleto}`
         : `Recepción ingresada en mostrador por ${currentUser.nombreCompleto}`;
 
       let newDbId = Date.now();
@@ -516,7 +551,11 @@ export const TicketIntakeModal: React.FC<TicketIntakeModalProps> = ({
           prioridad: ingresoModo === 'GARANTIA' ? 'NORMAL' : newOrderPrioridad,
           tecnicoId: assignedTech ? assignedTech.id : currentUser.id,
           esGarantia: ingresoModo === 'GARANTIA',
-          costoServicio: ingresoModo === 'GARANTIA' ? 0 : Number(newOrderAdelanto) || 0,
+          costoServicio: 0,
+          adelantoPagado: finalAdelanto,
+          estadoEstetico: finalEstetico,
+          passwordEquipo: finalPassword,
+          especificacionesIngreso: detalleContextual,
           observaciones: finalObservaciones,
         });
         if (resOrder.success) {
@@ -544,7 +583,8 @@ export const TicketIntakeModal: React.FC<TicketIntakeModalProps> = ({
         passwordEquipo: finalPassword,
         accesoriosDejados: newOrderAccesorios.length > 0 ? newOrderAccesorios : ['Solo equipo'],
         fallaReportada: effectiveFalla.trim(),
-        estadoEstetico: newOrderEstetico.trim(),
+        estadoEstetico: finalEstetico,
+        especificacionesIngreso: detalleContextual,
         prioridad: ingresoModo === 'GARANTIA' ? 'NORMAL' : newOrderPrioridad,
         tecnicoId: assignedTech ? assignedTech.id : currentUser.id,
         tecnicoNombre: assignedTech ? assignedTech.nombreCompleto : currentUser.nombreCompleto,
@@ -561,7 +601,7 @@ export const TicketIntakeModal: React.FC<TicketIntakeModalProps> = ({
         costoTotalRepuestos: 0,
         costoTotalManoObra: 0,
         costoTotal: 0,
-        adelantoPagado: ingresoModo === 'GARANTIA' ? 0 : Number(newOrderAdelanto) || 0,
+        adelantoPagado: finalAdelanto,
         saldoPendiente: 0,
         comunicaciones: [],
         bitacora: [
@@ -574,7 +614,7 @@ export const TicketIntakeModal: React.FC<TicketIntakeModalProps> = ({
             descripcion:
               ingresoModo === 'GARANTIA'
                 ? `Recepción por Garantía oficial. Falla: ${effectiveFalla}. Inspección física conforme 4/4.`
-                : `Equipo recepcionado. Falla: ${effectiveFalla}. Técnico asignado: ${assignedTech ? assignedTech.nombreCompleto : 'Por asignar'}`,
+                : `Equipo recepcionado. Falla: ${effectiveFalla}.${detalleContextual ? ` Specs: ${detalleContextual}.` : ''} Estado estético: ${finalEstetico}.${finalAdelanto > 0 ? ` Adelanto en caja: S/ ${finalAdelanto.toFixed(2)}.` : ''} Técnico asignado: ${assignedTech ? assignedTech.nombreCompleto : 'Por asignar'}`,
           },
         ],
       };

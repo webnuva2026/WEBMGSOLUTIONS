@@ -256,6 +256,17 @@ export const TechnicalWorkshopView: React.FC<TechnicalWorkshopViewProps> = ({
   const [isSendingTicketEmail, setIsSendingTicketEmail] = useState<boolean>(false);
   const [ticketEmailSent, setTicketEmailSent] = useState<boolean>(false);
 
+  // Estados de flujo secuencial de presupuesto y reporte de falla adicional
+  const [isPresupuestoUnlocked, setIsPresupuestoUnlocked] = useState<boolean>(false);
+  const [showFallaAdicionalBox, setShowFallaAdicionalBox] = useState<boolean>(false);
+  const [fallaAdicionalTexto, setFallaAdicionalTexto] = useState<string>('');
+
+  useEffect(() => {
+    setIsPresupuestoUnlocked(false);
+    setShowFallaAdicionalBox(false);
+    setFallaAdicionalTexto('');
+  }, [selectedOrder?.id]);
+
   const handleSendTicketEmail = async (orderToSend?: OrdenServicio, customEmail?: string) => {
     const order = orderToSend || ticketModalOrder || selectedOrder;
     if (!order) return;
@@ -772,12 +783,15 @@ export const TechnicalWorkshopView: React.FC<TechnicalWorkshopViewProps> = ({
         marca: finalMarca,
         modelo: finalModelo,
         numeroSerie: newOrderSerie.trim().toUpperCase() || 'S/N-SINDATO',
-        accesorios: newOrderAccesorios,
+        accesorios: newOrderAccesorios.length > 0 ? newOrderAccesorios : ['Solo equipo'],
         fallaReportada: newOrderFalla.trim(),
         prioridad: ingresoModo === 'GARANTIA' ? 'NORMAL' : newOrderPrioridad,
         tecnicoId: assignedTech ? assignedTech.id : currentUser.id,
         esGarantia: ingresoModo === 'GARANTIA',
-        costoServicio: ingresoModo === 'GARANTIA' ? 0 : Number(newOrderAdelanto) || 0,
+        costoServicio: 0,
+        adelantoPagado: ingresoModo === 'GARANTIA' ? 0 : Math.max(0, Number(newOrderAdelanto) || 0),
+        estadoEstetico: newOrderEstetico.trim() || 'Sin observaciones estéticas',
+        passwordEquipo: ingresoModo === 'GARANTIA' ? 'No aplica' : (newOrderPassword.trim() || 'Sin clave'),
         observaciones: `Recepción ingresada por ${currentUser.nombreCompleto}`,
       });
       if (resOrder.success) {
@@ -879,11 +893,20 @@ export const TechnicalWorkshopView: React.FC<TechnicalWorkshopViewProps> = ({
   };
 
 
-  const handleAddAvance = (e: React.FormEvent) => {
+  const handleAddAvance = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedOrder || !newAvanceTitulo) return;
     if (currentUser.rol === 'TECNICO' && selectedOrder.tecnicoId !== currentUser.id) {
       onShowToast('Acceso restringido', 'Solo puedes actualizar tickets asignados a tu usuario.', 'error');
+      return;
+    }
+
+    if (newAvanceEstado === 'PRESUPUESTADO' && selectedOrder.costoTotal <= 0) {
+      onShowToast(
+        'Falta detallar presupuesto',
+        'Agrega al menos un concepto de Mano de Obra o Repuesto antes de enviar a Presupuestado.',
+        'warning'
+      );
       return;
     }
 
@@ -900,21 +923,28 @@ export const TechnicalWorkshopView: React.FC<TechnicalWorkshopViewProps> = ({
     const updatedOrder: OrdenServicio = {
       ...selectedOrder,
       estado: newAvanceEstado,
+      saldoPendiente: Math.max(0, selectedOrder.costoTotal - selectedOrder.adelantoPagado),
       bitacora: [newBitacoraItem, ...selectedOrder.bitacora],
     };
 
     setSelectedOrder(updatedOrder);
     onSaveOrden(updatedOrder);
 
-    // Sincronizar actualización de estado técnico con MySQL
-    workshopService
-      .updateEstado(selectedOrder.id, {
-        nuevoEstado: newAvanceEstado,
-        titulo: newAvanceTitulo.trim(),
-        descripcion: newAvanceDesc.trim(),
-        observaciones: `${newAvanceTitulo.trim()}: ${newAvanceDesc.trim()}`,
-      })
-      .catch((err) => console.warn('Sync estado orden fallback:', err));
+    if (newAvanceEstado === 'PRESUPUESTADO') {
+      setIsPresupuestoUnlocked(false);
+      await syncPresupuestoDB(updatedOrder, newAvanceTitulo.trim(), newAvanceDesc.trim(), true);
+    } else {
+      // Sincronizar actualización de estado técnico con MySQL
+      workshopService
+        .updateEstado(selectedOrder.id, {
+          nuevoEstado: newAvanceEstado,
+          titulo: newAvanceTitulo.trim(),
+          descripcion: newAvanceDesc.trim(),
+          costoServicio: updatedOrder.costoTotal,
+          observaciones: `${newAvanceTitulo.trim()}: ${newAvanceDesc.trim()}`,
+        })
+        .catch((err) => console.warn('Sync estado orden fallback:', err));
+    }
 
     setNewAvanceTitulo('');
     setNewAvanceDesc('');
@@ -1115,6 +1145,7 @@ export const TechnicalWorkshopView: React.FC<TechnicalWorkshopViewProps> = ({
       : `Costos calculados: Total S/ ${selectedOrder.costoTotal.toFixed(2)} (Repuestos: ${descRep} | Servicios: ${descServ}). Esperando confirmación del cliente.`;
 
     await syncPresupuestoDB(selectedOrder, finalTitulo, finalComentario, true);
+    setIsPresupuestoUnlocked(false);
 
     handleChangeOrderEstado(
       'PRESUPUESTADO',
@@ -1144,13 +1175,22 @@ export const TechnicalWorkshopView: React.FC<TechnicalWorkshopViewProps> = ({
     );
   };
 
-  const handlePresupuestoAdicional = () => {
+  const handlePresupuestoAdicional = (detallePersonalizado?: string) => {
     if (!selectedOrder) return;
+    const detalle = (detallePersonalizado || fallaAdicionalTexto || '').trim();
+    const descripcionFinal = detalle
+      ? `Falla adicional detectada: "${detalle}". Se habilita la actualización de presupuesto (actual S/ ${selectedOrder.costoTotal.toFixed(2)}) para nueva aprobación del cliente.`
+      : `Se detectó una falla no identificada en el ingreso inicial. Presupuesto actual: S/ ${selectedOrder.costoTotal.toFixed(2)}. Se suspenden trabajos temporalmente hasta nueva aprobación del cliente.`;
+
     handleChangeOrderEstado(
       'PRESUPUESTADO',
-      '⚠️ Falla Adicional Detectada en Pruebas',
-      `Se detectó una falla no identificada en el ingreso inicial. Presupuesto actualizado a S/ ${selectedOrder.costoTotal.toFixed(2)}. Se suspenden trabajos temporalmente hasta nueva aprobación del cliente.`
+      '⚠️ Falla Adicional Detectada en Taller',
+      descripcionFinal
     );
+    setShowFallaAdicionalBox(false);
+    setFallaAdicionalTexto('');
+    setIsPresupuestoUnlocked(true);
+    setActiveDetailTab('repuestos');
   };
 
   const getCotizacionWhatsAppUrl = () => {
@@ -2679,43 +2719,161 @@ _Por favor responda a este mensaje con SÍ para comenzar o indíquenos si tiene 
                   {/* Left Column: Technical Form */}
                   <div className="lg:col-span-7 space-y-4">
                     {/* Device Overview Card */}
-                    <div className="bg-white p-4 rounded-xl border border-slate-200 space-y-2">
-                      <div className="flex justify-between items-start">
-                        <span className="font-bold text-slate-800 text-sm">
-                          {selectedOrder.marca} {selectedOrder.modelo}
-                        </span>
+                    <div className="bg-white p-4 rounded-xl border border-slate-200 space-y-2.5">
+                      <div className="flex flex-wrap justify-between items-start gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="px-2 py-0.5 rounded bg-blue-50 text-[#00346F] border border-blue-200 text-[10px] font-extrabold uppercase">
+                            {selectedOrder.tipoEquipo || 'EQUIPO'}
+                          </span>
+                          <span className="font-bold text-slate-800 text-sm">
+                            {selectedOrder.marca} {selectedOrder.modelo}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              selectedOrder.prioridad === 'URGENTE'
+                                ? 'bg-red-100 text-red-700 border border-red-200'
+                                : selectedOrder.prioridad === 'ALTA'
+                                ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                                : 'bg-slate-100 text-slate-600 border border-slate-200'
+                            }`}
+                          >
+                            Prioridad: {selectedOrder.prioridad}
+                          </span>
+                        </div>
                         <span className="font-mono text-slate-500 text-[11px]">
                           S/N: {selectedOrder.numeroSerie}
                         </span>
                       </div>
-                      <div className="p-2.5 bg-slate-50 rounded-lg text-slate-700">
-                        <span className="font-bold block text-slate-800 mb-0.5">Falla Reportada:</span>
+
+                      <div className="p-2.5 bg-slate-50 rounded-lg text-slate-700 border border-slate-100">
+                        <span className="font-bold block text-slate-800 mb-0.5">Falla Reportada en Recepción:</span>
                         {selectedOrder.fallaReportada}
                       </div>
-                      <div className="grid grid-cols-2 gap-2 text-[11px] text-slate-600">
-                        <div>
-                          <strong>Clave:</strong> {selectedOrder.passwordEquipo || 'Sin clave'}
+
+                      {selectedOrder.especificacionesIngreso && (
+                        <div className="px-2.5 py-1.5 bg-blue-50/60 border border-blue-100 rounded-lg text-[11px] text-blue-900">
+                          <strong>Especificaciones de Ingreso:</strong> {selectedOrder.especificacionesIngreso}
                         </div>
-                        <div>
-                          <strong>Accesorios:</strong> {selectedOrder.accesoriosDejados.join(', ')}
+                      )}
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] text-slate-600 pt-0.5">
+                        <div className="bg-slate-50/80 px-2.5 py-1.5 rounded-lg border border-slate-100">
+                          <strong className="text-slate-800 block text-[10px] uppercase">Estado Estético</strong>
+                          {selectedOrder.estadoEstetico || 'No especificado'}
+                        </div>
+                        <div className="bg-slate-50/80 px-2.5 py-1.5 rounded-lg border border-slate-100">
+                          <strong className="text-slate-800 block text-[10px] uppercase">Clave de Acceso</strong>
+                          {selectedOrder.passwordEquipo || 'No aplica'}
+                        </div>
+                        <div className="bg-slate-50/80 px-2.5 py-1.5 rounded-lg border border-slate-100">
+                          <strong className="text-slate-800 block text-[10px] uppercase">Accesorios Dejados</strong>
+                          {selectedOrder.accesoriosDejados.join(', ')}
+                        </div>
+                      </div>
+
+                      {/* Resumen económico rápido (Presupuesto vs Adelanto vs Saldo) */}
+                      <div className="grid grid-cols-3 gap-2 pt-1 border-t border-slate-100 text-[11px]">
+                        <div className="px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200">
+                          <span className="block text-[10px] text-slate-500 font-semibold">Presupuesto</span>
+                          <span className="font-mono font-bold text-[#00346F]">S/ {selectedOrder.costoTotal.toFixed(2)}</span>
+                        </div>
+                        <div className="px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200">
+                          <span className="block text-[10px] text-emerald-700 font-semibold">Adelanto en Caja</span>
+                          <span className="font-mono font-bold text-emerald-800">S/ {selectedOrder.adelantoPagado.toFixed(2)}</span>
+                        </div>
+                        <div className="px-2.5 py-1.5 rounded-lg bg-blue-50 border border-blue-200">
+                          <span className="block text-[10px] text-blue-700 font-semibold">Saldo Pendiente</span>
+                          <span className="font-mono font-bold text-blue-900">
+                            S/ {Math.max(0, selectedOrder.costoTotal - selectedOrder.adelantoPagado).toFixed(2)}
+                          </span>
                         </div>
                       </div>
                     </div>
 
                     {/* Add Avance Form (For Technicians / Secretary) */}
                     <div className="bg-white p-4 rounded-xl border border-slate-200 space-y-3">
-                      <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
                         <div className="flex items-center gap-2 font-bold text-slate-800">
                           <Edit3 className="w-4 h-4 text-[#00346F]" />
                           Subir Estado y Avance de Reparación
                         </div>
-                        {currentUser.rol === 'TECNICO' && selectedOrder.estado === 'PRESUPUESTADO' && (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
-                            <Lock className="w-3 h-3" />
-                            Bloqueado por Recepción
-                          </span>
-                        )}
+                        <div className="flex items-center gap-2">
+                          {(selectedOrder.estado === 'EN_DIAGNOSTICO' ||
+                            selectedOrder.estado === 'APROBADO_EN_REPARACION' ||
+                            selectedOrder.estado === 'ESPERA_REPUESTOS' ||
+                            selectedOrder.estado === 'REPARADO_PROBADO') && (
+                            <button
+                              type="button"
+                              onClick={() => setShowFallaAdicionalBox((prev) => !prev)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 transition-colors cursor-pointer"
+                            >
+                              <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                              Reportar Falla Adicional
+                            </button>
+                          )}
+                          {currentUser.rol === 'TECNICO' && selectedOrder.estado === 'PRESUPUESTADO' && !isPresupuestoUnlocked && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
+                              <Lock className="w-3 h-3" />
+                              Bloqueado por Recepción
+                            </span>
+                          )}
+                        </div>
                       </div>
+
+                      {/* Panel desplegable: Reportar Falla Adicional */}
+                      {showFallaAdicionalBox && (
+                        <div className="p-3.5 bg-amber-50 border-2 border-amber-300 rounded-xl space-y-2.5">
+                          <div className="flex items-center justify-between">
+                            <span className="font-extrabold text-amber-950 text-xs flex items-center gap-1.5">
+                              <AlertTriangle className="w-4 h-4 text-amber-600" />
+                              Reportar Falla Adicional Detectada en Taller
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setShowFallaAdicionalBox(false)}
+                              className="text-amber-700 hover:text-amber-950 text-[11px] font-bold cursor-pointer"
+                            >
+                              Cerrar
+                            </button>
+                          </div>
+                          <p className="text-[11px] text-amber-900 leading-relaxed">
+                            Si encontraste una falla no reportada en el ingreso, descríbela aquí. La orden volverá a <strong>Presupuestado</strong> y se abrirá el bloque de Repuestos y Mano de Obra para actualizar la cotización al cliente.
+                          </p>
+                          <textarea
+                            rows={2}
+                            value={fallaAdicionalTexto}
+                            onChange={(e) => setFallaAdicionalTexto(e.target.value)}
+                            placeholder="Ej: Al abrir el equipo se detectó corto en placa madre / bisagra quebrada / flex dañado..."
+                            className="w-full p-2 bg-white border border-amber-300 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-amber-500"
+                          />
+                          <div className="flex justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowFallaAdicionalBox(false);
+                                setFallaAdicionalTexto('');
+                              }}
+                              className="px-3 py-1.5 bg-white border border-slate-300 text-slate-700 rounded-lg font-bold text-[11px] cursor-pointer"
+                            >
+                              Cancelar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!fallaAdicionalTexto.trim()) {
+                                  onShowToast('Detalle requerido', 'Describe la falla adicional encontrada antes de continuar.', 'warning');
+                                  return;
+                                }
+                                handlePresupuestoAdicional(fallaAdicionalTexto.trim());
+                              }}
+                              className="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-bold text-[11px] flex items-center gap-1.5 shadow-xs cursor-pointer"
+                            >
+                              <AlertTriangle className="w-3.5 h-3.5" />
+                              Confirmar Falla Adicional y Recotizar
+                            </button>
+                          </div>
+                        </div>
+                      )}
 
                       {/* Banner de Presupuesto Pendiente de Autorización */}
                       {selectedOrder.estado === 'PRESUPUESTADO' && (
@@ -2790,14 +2948,20 @@ _Por favor responda a este mensaje con SÍ para comenzar o indíquenos si tiene 
                             </label>
                             <select
                               value={newAvanceEstado}
-                              onChange={(e) => setNewAvanceEstado(e.target.value as any)}
+                              onChange={(e) => {
+                                const val = e.target.value as EstadoOrdenServicio;
+                                setNewAvanceEstado(val);
+                                if (val === 'PRESUPUESTADO') {
+                                  setIsPresupuestoUnlocked(true);
+                                }
+                              }}
                               className="w-full p-2 bg-white border border-slate-300 rounded-lg font-bold text-slate-800"
                             >
                               {currentUser.rol === 'TECNICO' &&
                               (selectedOrder.estado === 'RECEPCIONADO' || selectedOrder.estado === 'EN_DIAGNOSTICO') ? (
                                 <>
                                   <option value="EN_DIAGNOSTICO">2. En Diagnóstico (Revisando hardware)</option>
-                                  <option value="PRESUPUESTADO">3. Presupuestado (Enviar a Recepción para aprobación)</option>
+                                  <option value="PRESUPUESTADO">3. Presupuestado (Armar cotización y enviar a Recepción)</option>
                                 </>
                               ) : currentUser.rol === 'TECNICO' ? (
                                 <>
@@ -2809,7 +2973,7 @@ _Por favor responda a este mensaje con SÍ para comenzar o indíquenos si tiene 
                               ) : (
                                 <>
                                   <option value="EN_DIAGNOSTICO">2. En Diagnóstico (Revisando hardware)</option>
-                                  <option value="PRESUPUESTADO">3. Presupuestado (Esperando autorización)</option>
+                                  <option value="PRESUPUESTADO">3. Presupuestado (Armar cotización y esperar autorización)</option>
                                   <option value="APROBADO_EN_REPARACION">4. En Reparación (Trabajando en taller)</option>
                                   <option value="ESPERA_REPUESTOS">5. Espera Repuestos (Falta stock)</option>
                                   <option value="REPARADO_PROBADO">6. Reparado & Probado (Listo para entrega)</option>
@@ -2819,6 +2983,141 @@ _Por favor responda a este mensaje con SÍ para comenzar o indíquenos si tiene 
                               )}
                             </select>
                           </div>
+
+                          {/* BLOQUE SECUENCIAL DE PRESUPUESTO: aparece recién al elegir "3. Presupuestado" */}
+                          {newAvanceEstado === 'PRESUPUESTADO' && (
+                            <div className="p-3.5 bg-blue-50/70 border-2 border-blue-200 rounded-xl space-y-3">
+                              <div className="flex items-center justify-between border-b border-blue-200 pb-2">
+                                <span className="font-extrabold text-[#00346F] text-xs flex items-center gap-1.5">
+                                  <DollarSign className="w-4 h-4 text-emerald-600" />
+                                  Bloque de Presupuesto (Repuestos & Mano de Obra)
+                                </span>
+                                <span className="font-mono text-[11px] font-bold text-[#00346F]">
+                                  Total: S/ {selectedOrder.costoTotal.toFixed(2)}
+                                </span>
+                              </div>
+
+                              {/* Agregar Repuesto rápido */}
+                              <div className="space-y-1.5">
+                                <label className="block text-[11px] font-bold text-slate-700">
+                                  1. Repuestos de Almacén (Opcional)
+                                </label>
+                                <div className="flex flex-col sm:flex-row gap-1.5">
+                                  <select
+                                    value={selectedProdId}
+                                    onChange={(e) => setSelectedProdId(Number(e.target.value))}
+                                    disabled={repuestosDisponibles.length === 0}
+                                    className="flex-1 p-1.5 bg-white border border-slate-300 rounded-lg text-[11px]"
+                                  >
+                                    {repuestosDisponibles.length === 0 ? (
+                                      <option value={0} disabled>Sin repuestos en almacén</option>
+                                    ) : (
+                                      repuestosDisponibles.map((p) => (
+                                        <option key={p.id} value={p.id}>
+                                          [{p.codigo}] {p.nombre} - S/ {p.precioUnitario.toFixed(2)} (Stock: {p.stock})
+                                        </option>
+                                      ))
+                                    )}
+                                  </select>
+                                  <input
+                                    type="number"
+                                    min="1"
+                                    value={repuestoCantidad}
+                                    onChange={(e) => setRepuestoCantidad(parseInt(e.target.value) || 1)}
+                                    className="w-14 p-1.5 bg-white border border-slate-300 rounded-lg text-center font-bold text-[11px]"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={handleAddRepuesto}
+                                    className="px-2.5 py-1.5 bg-[#00346F] hover:bg-[#004A99] text-white rounded-lg font-bold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                                  >
+                                    <Plus className="w-3 h-3" />
+                                    Repuesto
+                                  </button>
+                                </div>
+                                {selectedOrder.repuestos.length > 0 && (
+                                  <div className="bg-white rounded-lg border border-slate-200 divide-y divide-slate-100">
+                                    {selectedOrder.repuestos.map((r) => (
+                                      <div key={r.id} className="px-2.5 py-1.5 flex justify-between items-center text-[11px]">
+                                        <span className="font-medium text-slate-700">{r.cantidad}x {r.descripcion}</span>
+                                        <div className="flex items-center gap-2 font-mono">
+                                          <span className="font-bold">S/ {r.total.toFixed(2)}</span>
+                                          <button type="button" onClick={() => handleRemoveRepuesto(r.id)} className="text-red-500 hover:text-red-700 cursor-pointer">
+                                            <Trash2 className="w-3 h-3" />
+                                          </button>
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+
+                              {/* Agregar Mano de Obra rápido */}
+                              <div className="space-y-1.5">
+                                <label className="block text-[11px] font-bold text-slate-700">
+                                  2. Mano de Obra / Servicio Técnico
+                                </label>
+                                <div className="flex flex-col sm:flex-row gap-1.5">
+                                  <input
+                                    type="text"
+                                    value={newServicioDesc}
+                                    onChange={(e) => setNewServicioDesc(e.target.value)}
+                                    placeholder="Ej: Cambio de pantalla, mantenimiento, soldadura..."
+                                    className="flex-1 p-1.5 bg-white border border-slate-300 rounded-lg text-[11px]"
+                                  />
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="any"
+                                    value={newServicioPrecio}
+                                    onFocus={(e) => e.target.select()}
+                                    onChange={(e) => setNewServicioPrecio(e.target.value)}
+                                    placeholder="S/"
+                                    className="w-20 p-1.5 bg-white border border-slate-300 rounded-lg font-mono font-bold text-right text-[11px]"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={handleAddServicio}
+                                    className="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-bold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                                  >
+                                    <Plus className="w-3 h-3" />
+                                    Servicio
+                                  </button>
+                                </div>
+                                {selectedOrder.serviciosManoObra.length > 0 && (
+                                  <div className="bg-white rounded-lg border border-slate-200 divide-y divide-slate-100">
+                                    {selectedOrder.serviciosManoObra.map((m) => (
+                                      <div key={m.id} className="px-2.5 py-1.5 flex justify-between items-center text-[11px]">
+                                        <span className="font-medium text-slate-700">{m.descripcion}</span>
+                                        <div className="flex items-center gap-2 font-mono">
+                                          <span className="font-bold">S/ {m.precio.toFixed(2)}</span>
+                                          <button type="button" onClick={() => handleRemoveServicio(m.id)} className="text-red-500 hover:text-red-700 cursor-pointer">
+                                            <Trash2 className="w-3 h-3" />
+                                          </button>
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+
+                              {/* Cálculo en tiempo real con resta de Adelanto */}
+                              <div className="bg-white p-2.5 rounded-lg border border-blue-200 space-y-1 text-[11px] font-mono">
+                                <div className="flex justify-between text-slate-600">
+                                  <span>Repuestos + Mano de Obra:</span>
+                                  <span className="font-bold text-slate-900">S/ {selectedOrder.costoTotal.toFixed(2)}</span>
+                                </div>
+                                <div className="flex justify-between text-emerald-700">
+                                  <span>(-) Adelanto en Caja:</span>
+                                  <span className="font-bold">- S/ {selectedOrder.adelantoPagado.toFixed(2)}</span>
+                                </div>
+                                <div className="flex justify-between text-[#00346F] font-black border-t border-slate-200 pt-1 text-xs">
+                                  <span>= SALDO PENDIENTE:</span>
+                                  <span>S/ {Math.max(0, selectedOrder.costoTotal - selectedOrder.adelantoPagado).toFixed(2)}</span>
+                                </div>
+                              </div>
+                            </div>
+                          )}
 
                           <div>
                             <label className="block font-semibold text-slate-600 mb-1">
@@ -2897,6 +3196,51 @@ _Por favor responda a este mensaje con SÍ para comenzar o indíquenos si tiene 
 
               {/* TAB 2: REPUESTOS & MANO DE OBRA */}
               {activeDetailTab === 'repuestos' && (
+                selectedOrder.estado === 'RECEPCIONADO' ? (
+                  <div className="bg-white p-8 rounded-xl border border-slate-200 text-center space-y-3 max-w-lg mx-auto my-6">
+                    <div className="w-12 h-12 mx-auto rounded-full bg-blue-50 text-[#00346F] flex items-center justify-center border border-blue-200">
+                      <Lock className="w-6 h-6" />
+                    </div>
+                    <h3 className="font-extrabold text-slate-800 text-sm">
+                      Paso 1: Equipo en Recepción (Aún no diagnosticado)
+                    </h3>
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      Para armar el presupuesto de <strong>Repuestos y Mano de Obra</strong>, primero inicia el diagnóstico en la pestaña <strong>Flujo & Avance Técnico</strong> y luego cambia el estado a <strong>3. Presupuestado</strong>.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setActiveDetailTab('flujo')}
+                      className="px-4 py-2 bg-[#00346F] hover:bg-[#004A99] text-white rounded-lg font-bold text-xs cursor-pointer"
+                    >
+                      Ir a Flujo & Avance Técnico
+                    </button>
+                  </div>
+                ) : selectedOrder.estado === 'EN_DIAGNOSTICO' && !isPresupuestoUnlocked && newAvanceEstado !== 'PRESUPUESTADO' && selectedOrder.costoTotal === 0 ? (
+                  <div className="bg-white p-8 rounded-xl border border-amber-200 text-center space-y-3 max-w-lg mx-auto my-6">
+                    <div className="w-12 h-12 mx-auto rounded-full bg-amber-50 text-amber-600 flex items-center justify-center border border-amber-200">
+                      <DollarSign className="w-6 h-6" />
+                    </div>
+                    <h3 className="font-extrabold text-slate-800 text-sm">
+                      Paso 2: Equipo en Diagnóstico
+                    </h3>
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      El bloque de <strong>Mano de Obra y Repuestos</strong> se habilita cuando terminas el diagnóstico y pasas al paso <strong>3. Presupuestado</strong>.
+                    </p>
+                    <div className="flex flex-wrap justify-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNewAvanceEstado('PRESUPUESTADO');
+                          setIsPresupuestoUnlocked(true);
+                        }}
+                        className="px-4 py-2 bg-[#00346F] hover:bg-[#004A99] text-white rounded-lg font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <DollarSign className="w-3.5 h-3.5 text-emerald-400" />
+                        Habilitar Presupuesto (Paso 3)
+                      </button>
+                    </div>
+                  </div>
+                ) : (
                 <div className="space-y-6">
                   {/* Repuestos Section */}
                   <div className="bg-white p-4 rounded-xl border border-slate-200 space-y-3">
@@ -2910,7 +3254,7 @@ _Por favor responda a este mensaje con SÍ para comenzar o indíquenos si tiene 
                       </span>
                     </div>
 
-                    {!(currentUser.rol === 'TECNICO' && selectedOrder.estado === 'PRESUPUESTADO') && (
+                    {!(currentUser.rol === 'TECNICO' && selectedOrder.estado === 'PRESUPUESTADO' && !isPresupuestoUnlocked) && (
                       <div className="flex flex-col sm:flex-row gap-2">
                         <select
                           value={selectedProdId}
@@ -2996,7 +3340,7 @@ _Por favor responda a este mensaje con SÍ para comenzar o indíquenos si tiene 
                       </span>
                     </div>
 
-                    {!(currentUser.rol === 'TECNICO' && selectedOrder.estado === 'PRESUPUESTADO') && (
+                    {!(currentUser.rol === 'TECNICO' && selectedOrder.estado === 'PRESUPUESTADO' && !isPresupuestoUnlocked) && (
                       <div className="flex flex-col sm:flex-row gap-2">
                         <input
                           type="text"
@@ -3036,7 +3380,7 @@ _Por favor responda a este mensaje con SÍ para comenzar o indíquenos si tiene 
                             <span className="font-bold text-slate-800">{m.descripcion}</span>
                             <div className="flex items-center gap-3 font-mono">
                               <span className="font-bold text-slate-900">S/ {m.precio.toFixed(2)}</span>
-                              {!(currentUser.rol === 'TECNICO' && selectedOrder.estado === 'PRESUPUESTADO') && (
+                              {!(currentUser.rol === 'TECNICO' && selectedOrder.estado === 'PRESUPUESTADO' && !isPresupuestoUnlocked) && (
                                 <button
                                   onClick={() => handleRemoveServicio(m.id)}
                                   className="text-red-500 hover:text-red-700 cursor-pointer"
@@ -3069,18 +3413,20 @@ _Por favor responda a este mensaje con SÍ para comenzar o indíquenos si tiene 
 
                       <div className="text-right">
                         <div className="text-lg font-black text-[#00346F] font-mono">
-                          TOTAL: S/ {selectedOrder.costoTotal.toFixed(2)}
+                          PRESUPUESTO TOTAL: S/ {selectedOrder.costoTotal.toFixed(2)}
                         </div>
                         <div className="text-[11px] text-slate-600 font-mono">
-                          Adelanto: S/ {selectedOrder.adelantoPagado.toFixed(2)} | <strong className="text-blue-700">Saldo Pendiente: S/ {selectedOrder.saldoPendiente.toFixed(2)}</strong>
+                          <span className="text-emerald-700 font-bold">(-) Adelanto: S/ {selectedOrder.adelantoPagado.toFixed(2)}</span> | <strong className="text-blue-700">Saldo Pendiente: S/ {Math.max(0, selectedOrder.costoTotal - selectedOrder.adelantoPagado).toFixed(2)}</strong>
                         </div>
                       </div>
                     </div>
 
                     {/* Barra de Acciones según el Estado */}
                     <div className="p-4 bg-white space-y-3">
-                      {/* CASO 1: Aún no presupuestado (RECEPCIONADO o EN_DIAGNOSTICO) */}
-                      {(selectedOrder.estado === 'RECEPCIONADO' || selectedOrder.estado === 'EN_DIAGNOSTICO') && (
+                      {/* CASO 1: Aún no presupuestado (RECEPCIONADO o EN_DIAGNOSTICO) o recotizando por Falla Adicional */}
+                      {(selectedOrder.estado === 'RECEPCIONADO' ||
+                        selectedOrder.estado === 'EN_DIAGNOSTICO' ||
+                        (selectedOrder.estado === 'PRESUPUESTADO' && isPresupuestoUnlocked)) && (
                         <div className="p-4 bg-amber-50/70 border border-amber-200 rounded-xl space-y-3">
                           <div className="text-xs text-amber-900 font-medium">
                             <strong>Paso siguiente:</strong> Ingrese el título del diagnóstico y el comentario técnico que acompañará a este presupuesto, luego presione Fijar Presupuesto para registrarlo en el sistema.
@@ -3127,7 +3473,7 @@ _Por favor responda a este mensaje con SÍ para comenzar o indíquenos si tiene 
                       )}
 
                       {/* CASO 2: Ya está en PRESUPUESTADO (Esperando confirmación del cliente) */}
-                      {selectedOrder.estado === 'PRESUPUESTADO' && (
+                      {selectedOrder.estado === 'PRESUPUESTADO' && !isPresupuestoUnlocked && (
                         currentUser.rol === 'TECNICO' ? (
                           <div className="p-4 bg-amber-50/90 border-2 border-amber-300 rounded-xl space-y-2 shadow-2xs">
                             <div className="flex items-center gap-2 text-amber-950 font-extrabold text-xs">
@@ -3228,11 +3574,14 @@ _Por favor responda a este mensaje con SÍ para comenzar o indíquenos si tiene 
                           {/* Botón de Contingencia: ¿Apareció Falla Oculta? */}
                           <button
                             type="button"
-                            onClick={handlePresupuestoAdicional}
-                            className="w-full sm:w-auto px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-lg font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-colors whitespace-nowrap"
+                            onClick={() => {
+                              setActiveDetailTab('flujo');
+                              setShowFallaAdicionalBox(true);
+                            }}
+                            className="w-full sm:w-auto px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-lg font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-colors whitespace-nowrap cursor-pointer"
                           >
                             <AlertTriangle className="w-3.5 h-3.5" />
-                            ¿Falla Oculta? Notificar Adicional
+                            ¿Falla Adicional? Reportar y Recotizar
                           </button>
                         </div>
                       )}
@@ -3259,6 +3608,7 @@ _Por favor responda a este mensaje con SÍ para comenzar o indíquenos si tiene 
                   </div>
 
                 </div>
+                )
               )}
 
               {/* TAB 3: TICKET IMPRESO */}
@@ -3294,10 +3644,21 @@ _Por favor responda a este mensaje con SÍ para comenzar o indíquenos si tiene 
 
                   <div className="space-y-1 border-b border-slate-300 pb-3">
                     <div>
+                      <strong>TIPO:</strong> {selectedOrder.tipoEquipo || 'EQUIPO'}
+                    </div>
+                    <div>
                       <strong>EQUIPO:</strong> {selectedOrder.marca} {selectedOrder.modelo}
                     </div>
                     <div>
                       <strong>SERIE:</strong> {selectedOrder.numeroSerie}
+                    </div>
+                    {selectedOrder.especificacionesIngreso && (
+                      <div>
+                        <strong>SPECS:</strong> {selectedOrder.especificacionesIngreso}
+                      </div>
+                    )}
+                    <div>
+                      <strong>ESTADO ESTÉTICO:</strong> {selectedOrder.estadoEstetico || 'No especificado'}
                     </div>
                     <div>
                       <strong>ACCESORIOS:</strong> {selectedOrder.accesoriosDejados.join(', ')}
@@ -3356,12 +3717,16 @@ _Por favor responda a este mensaje con SÍ para comenzar o indíquenos si tiene 
                           </div>
                         ))}
                       </div>
-                    ) : (
+                    ) : selectedOrder.costoTotal > 0 && selectedOrder.costoTotal - (selectedOrder.costoTotalRepuestos || 0) > 0 ? (
                       <div className="text-[10px] text-slate-500 italic flex justify-between">
                         <span>• Diagnóstico técnico y laboratorio</span>
                         <span className="font-mono font-bold">
                           S/ {(Number(selectedOrder.costoTotalManoObra || (selectedOrder.costoTotal - (selectedOrder.costoTotalRepuestos || 0))) || 0).toFixed(2)}
                         </span>
+                      </div>
+                    ) : (
+                      <div className="text-[10px] text-slate-500 italic">
+                        Pendiente de diagnóstico / presupuesto técnico
                       </div>
                     )}
                   </div>
@@ -3385,12 +3750,12 @@ _Por favor responda a este mensaje con SÍ para comenzar o indíquenos si tiene 
                       <strong>S/ {selectedOrder.costoTotal.toFixed(2)}</strong>
                     </div>
                     <div className="flex justify-between text-emerald-700">
-                      <span>ADELANTO EN CAJA:</span>
-                      <span className="font-bold">S/ {selectedOrder.adelantoPagado.toFixed(2)}</span>
+                      <span>(-) ADELANTO EN CAJA:</span>
+                      <span className="font-bold">- S/ {selectedOrder.adelantoPagado.toFixed(2)}</span>
                     </div>
                     <div className="flex justify-between font-bold text-slate-900 border-t border-slate-200 pt-1 text-[12px]">
                       <span>SALDO PENDIENTE:</span>
-                      <span>S/ {selectedOrder.saldoPendiente.toFixed(2)}</span>
+                      <span>S/ {Math.max(0, selectedOrder.costoTotal - selectedOrder.adelantoPagado).toFixed(2)}</span>
                     </div>
                   </div>
 
@@ -3886,12 +4251,16 @@ _Por favor responda a este mensaje con SÍ para comenzar o indíquenos si tiene 
                           </div>
                         ))}
                       </div>
-                    ) : (
+                    ) : ticketModalOrder.costoTotal > 0 && ticketModalOrder.costoTotal - (ticketModalOrder.costoTotalRepuestos || 0) > 0 ? (
                       <div className="text-[10px] text-slate-500 italic flex justify-between">
                         <span>• Diagnóstico técnico y laboratorio</span>
                         <span className="font-mono font-bold">
                           S/ {(Number(ticketModalOrder.costoTotalManoObra || (ticketModalOrder.costoTotal - (ticketModalOrder.costoTotalRepuestos || 0))) || 0).toFixed(2)}
                         </span>
+                      </div>
+                    ) : (
+                      <div className="text-[10px] text-slate-500 italic">
+                        Pendiente de diagnóstico / presupuesto técnico
                       </div>
                     )}
                   </div>
@@ -3915,12 +4284,12 @@ _Por favor responda a este mensaje con SÍ para comenzar o indíquenos si tiene 
                       <strong>S/ {ticketModalOrder.costoTotal.toFixed(2)}</strong>
                     </div>
                     <div className="flex justify-between text-emerald-700">
-                      <span>ADELANTO EN CAJA:</span>
-                      <span className="font-bold">S/ {ticketModalOrder.adelantoPagado.toFixed(2)}</span>
+                      <span>(-) ADELANTO EN CAJA:</span>
+                      <span className="font-bold">- S/ {ticketModalOrder.adelantoPagado.toFixed(2)}</span>
                     </div>
                     <div className="flex justify-between font-bold text-slate-900 border-t border-slate-200 pt-1 text-[12px]">
                       <span>SALDO PENDIENTE:</span>
-                      <span>S/ {ticketModalOrder.saldoPendiente.toFixed(2)}</span>
+                      <span>S/ {Math.max(0, ticketModalOrder.costoTotal - ticketModalOrder.adelantoPagado).toFixed(2)}</span>
                     </div>
                   </div>
 

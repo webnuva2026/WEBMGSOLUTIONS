@@ -23,6 +23,10 @@ export interface CreateOrdenPayload {
   tecnicoId?: number;
   esGarantia?: boolean;
   costoServicio?: number;
+  adelantoPagado?: number;
+  estadoEstetico?: string;
+  passwordEquipo?: string;
+  especificacionesIngreso?: string;
   observaciones?: string;
 }
 
