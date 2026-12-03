@@ -79,6 +79,11 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
   // Modal de vista rápida de orden
   const [detailCompra, setDetailCompra] = useState<Compra | null>(null);
 
+  // Checklist individual por producto (Producto Conforme) y recepción parcial con justificación
+  const [productosConformesMap, setProductosConformesMap] = useState<Record<number, boolean>>({});
+  const [showPartialWarning, setShowPartialWarning] = useState<boolean>(false);
+  const [motivoIncidenciaParcial, setMotivoIncidenciaParcial] = useState<string>('');
+
   const isGlobalAdmin = currentUser.rol === 'SUPERADMIN' || currentUser.rol === 'ADMIN';
   const normalizeBranch = (val?: string | null) =>
     (val || '')
@@ -150,9 +155,11 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
     const initSeries: Record<number, string[]> = {};
     const initInput: Record<number, string> = {};
     const initPrecios: Record<number, string> = {};
+    const initConformes: Record<number, boolean> = {};
     compra.items.forEach((it) => {
       initSeries[it.productoId] = [];
       initInput[it.productoId] = '';
+      initConformes[it.productoId] = false;
       const prod = productos.find((p) => p.id === it.productoId);
       initPrecios[it.productoId] = prod?.precioVenta ? String(prod.precioVenta) : '';
     });
@@ -160,6 +167,9 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
     setSingleSerieInput(initInput);
     setSerieErrorMap({});
     setPreciosVentaMap(initPrecios);
+    setProductosConformesMap(initConformes);
+    setShowPartialWarning(false);
+    setMotivoIncidenciaParcial('');
   };
 
   const handleAddSerie = (productoId: number, maxCant: number) => {
@@ -208,8 +218,7 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
     }));
   };
 
-  const handleApproveReception = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const executeApproveReception = async (partialConfirmed: boolean) => {
     if (!verifyingCompra) return;
 
     if (!comprobanteVerificado) {
@@ -252,7 +261,20 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
       return;
     }
 
-    for (const it of verifyingCompra.items) {
+    const conformedItems = verifyingCompra.items.filter((it) => productosConformesMap[it.productoId]);
+    const uncheckedItems = verifyingCompra.items.filter((it) => !productosConformesMap[it.productoId]);
+
+    if (conformedItems.length === 0) {
+      onShowToast(
+        'Ningún producto marcado',
+        'Marca al menos un producto como "Producto conforme" para ingresarlo al stock, o usa "No Procede / Rechazar".',
+        'warning'
+      );
+      return;
+    }
+
+    // Validar series únicamente de los productos marcados como conformes
+    for (const it of conformedItems) {
       const list = seriesMap[it.productoId] || [];
       if (list.length < it.cantidad) {
         onShowToast(
@@ -271,6 +293,21 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
       }
     }
 
+    // Si quedaron productos SIN marcar, mostrar advertencia y pedir justificación obligatoria
+    if (uncheckedItems.length > 0 && !partialConfirmed) {
+      setShowPartialWarning(true);
+      return;
+    }
+
+    if (uncheckedItems.length > 0 && motivoIncidenciaParcial.trim().length < 3) {
+      onShowToast(
+        'Justificación requerida',
+        'Debes indicar el motivo por el cual no se marcaron los productos faltantes o observados.',
+        'warning'
+      );
+      return;
+    }
+
     setIsSubmitting(true);
     try {
       const primaryDoc = cleanFactura || cleanGuia;
@@ -285,15 +322,19 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
         preciosVentaPorProducto: Object.fromEntries(
           Object.entries(preciosVentaMap).map(([k, v]) => [k, parseFloat(v) || 0])
         ),
+        productosConformesIds: conformedItems.map((it) => it.productoId),
+        motivoIncidenciaParcial: uncheckedItems.length > 0 ? motivoIncidenciaParcial.trim() : undefined,
       });
 
       if (res.success) {
         onShowToast(
-          'Ingreso Aprobado y Sumado al Stock',
+          uncheckedItems.length > 0 ? 'Recepción Parcial Aprobada' : 'Pedido Conforme y Sumado al Stock',
           res.message || `Orden ${verifyingCompra.codigoComprobante} verificada. Stock actualizado en ${verifyingCompra.sucursalDestino}.`,
           'success'
         );
         setVerifyingCompra(null);
+        setShowPartialWarning(false);
+        setMotivoIncidenciaParcial('');
         if (onRefreshData) onRefreshData();
       } else {
         onShowToast('Error al Aprobar Ingreso', res.message || 'No se pudo completar la recepción.', 'error');
@@ -301,6 +342,11 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const handleApproveReception = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await executeApproveReception(false);
   };
 
   const handleRejectDelivery = () => {
@@ -665,108 +711,222 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
 
               {/* Paso 3: Verificación de Productos y Números de Serie */}
               <div className="space-y-3">
-                <p className="font-black text-slate-800 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
-                  <Barcode className="h-4 w-4 text-emerald-700" />
-                  2. Verificar Productos y Registrar Números de Serie Físicos
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-black text-slate-800 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
+                    <Barcode className="h-4 w-4 text-emerald-700" />
+                    2. Verificar Productos Conformes y Registrar Números de Serie
+                  </p>
+                  <span className="rounded-full bg-slate-100 border border-slate-200 px-2.5 py-0.5 text-[10px] font-bold text-slate-700">
+                    Conformes: {verifyingCompra.items.filter((i) => productosConformesMap[i.productoId]).length} / {verifyingCompra.items.length}
+                  </span>
+                </div>
 
                 {verifyingCompra.items.map((it) => {
+                  const isConforme = Boolean(productosConformesMap[it.productoId]);
                   const list = seriesMap[it.productoId] || [];
-                  const complete = list.length >= it.cantidad;
+                  const complete = isConforme && list.length >= it.cantidad;
                   return (
                     <div
                       key={it.productoId}
-                      className={`rounded-xl border p-4 space-y-3 ${complete ? 'border-emerald-300 bg-emerald-50/30' : 'border-slate-200 bg-slate-50'
-                        }`}
+                      className={`rounded-xl border p-4 space-y-3 transition-colors ${
+                        complete
+                          ? 'border-emerald-300 bg-emerald-50/40'
+                          : isConforme
+                          ? 'border-blue-300 bg-blue-50/20'
+                          : 'border-slate-200 bg-slate-50/80'
+                      }`}
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <span className="font-mono text-[10px] text-slate-500 bg-slate-200 px-1.5 py-0.5 rounded">
-                            {it.codigo || 'PROD'}
-                          </span>
-                          <p className="font-black text-slate-900 text-sm mt-0.5">{it.nombre}</p>
-                          <p className="text-[11px] text-slate-500">
-                            Costo pactado: <strong>S/ {Number(it.precioCostoUnitario || 0).toFixed(2)}</strong> c/u
-                          </p>
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-start gap-2.5">
+                          <label className="mt-0.5 inline-flex items-center cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={isConforme}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                setProductosConformesMap((prev) => ({
+                                  ...prev,
+                                  [it.productoId]: checked,
+                                }));
+                                setShowPartialWarning(false);
+                              }}
+                              className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                            />
+                          </label>
+                          <div>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-mono text-[10px] text-slate-500 bg-slate-200 px-1.5 py-0.5 rounded">
+                                {it.codigo || 'PROD'}
+                              </span>
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                  isConforme
+                                    ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                    : 'bg-slate-200/80 text-slate-600'
+                                }`}
+                              >
+                                {isConforme ? '✓ Producto conforme' : 'Pendiente de marcar'}
+                              </span>
+                            </div>
+                            <p className="font-black text-slate-900 text-sm mt-0.5">{it.nombre}</p>
+                            <p className="text-[11px] text-slate-500">
+                              Costo pactado: <strong>S/ {Number(it.precioCostoUnitario || 0).toFixed(2)}</strong> c/u
+                            </p>
+                          </div>
                         </div>
-                        <div className="text-right">
+                        <div className="text-right shrink-0">
                           <span className="rounded-lg bg-[#00346F] px-2.5 py-1 text-xs font-black text-white">
                             +{it.cantidad} un.
                           </span>
-                          <p
-                            className={`text-[10px] font-bold mt-1 ${complete ? 'text-emerald-700' : 'text-amber-700'
+                          {isConforme && (
+                            <p
+                              className={`text-[10px] font-bold mt-1 ${
+                                complete ? 'text-emerald-700' : 'text-amber-700'
                               }`}
-                          >
-                            Series: {list.length} / {it.cantidad}
-                          </p>
-                        </div>
-                      </div>
-
-                      {/* Ingreso rápido de series */}
-                      {!complete && (
-                        <div className="space-y-1.5">
-                          <div className="flex items-center gap-2">
-                            <input
-                              type="text"
-                              value={singleSerieInput[it.productoId] || ''}
-                              onChange={(e) => {
-                                setSingleSerieInput((prev) => ({
-                                  ...prev,
-                                  [it.productoId]: e.target.value,
-                                }));
-                                if (serieErrorMap[it.productoId]) {
-                                  setSerieErrorMap((prev) => ({ ...prev, [it.productoId]: '' }));
-                                }
-                              }}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                  e.preventDefault();
-                                  handleAddSerie(it.productoId, it.cantidad);
-                                }
-                              }}
-                              placeholder="N° de serie real (mín. 6 caracteres, ej: M9N0KD12F304828)..."
-                              className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs uppercase outline-none focus:border-emerald-600"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => handleAddSerie(it.productoId, it.cantidad)}
-                              className="inline-flex items-center gap-1 rounded-lg bg-[#00346F] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#004A99] cursor-pointer"
                             >
-                              <Plus className="h-3.5 w-3.5" />
-                              Agregar
-                            </button>
-                          </div>
-                          {serieErrorMap[it.productoId] && (
-                            <p className="text-[11px] font-bold text-rose-600">
-                              {serieErrorMap[it.productoId]}
+                              Series: {list.length} / {it.cantidad}
                             </p>
                           )}
                         </div>
-                      )}
+                      </div>
 
-                      {list.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5">
-                          {list.map((sn) => (
-                            <span
-                              key={sn}
-                              className="inline-flex items-center gap-1.5 rounded-lg bg-white border border-emerald-300 px-2.5 py-1 font-mono text-[11px] font-bold text-emerald-900"
-                            >
-                              {sn}
-                              <button
-                                type="button"
-                                onClick={() => handleRemoveSerie(it.productoId, sn)}
-                                className="text-slate-400 hover:text-rose-600 cursor-pointer"
-                              >
-                                <X className="h-3 w-3" />
-                              </button>
-                            </span>
-                          ))}
+                      {/* Bloque de números de serie: aparece recién al marcar "Producto conforme" */}
+                      {!isConforme ? (
+                        <div className="rounded-lg border border-dashed border-slate-300 bg-white/70 px-3 py-2 text-[11px] text-slate-500 italic">
+                          Marca la casilla <strong>Producto conforme</strong> cuando verifiques físicamente este ítem para registrar sus números de serie.
                         </div>
+                      ) : (
+                        <>
+                          {!complete && (
+                            <div className="space-y-1.5">
+                              <div className="flex items-center gap-2">
+                                <input
+                                  type="text"
+                                  value={singleSerieInput[it.productoId] || ''}
+                                  onChange={(e) => {
+                                    setSingleSerieInput((prev) => ({
+                                      ...prev,
+                                      [it.productoId]: e.target.value,
+                                    }));
+                                    if (serieErrorMap[it.productoId]) {
+                                      setSerieErrorMap((prev) => ({ ...prev, [it.productoId]: '' }));
+                                    }
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      handleAddSerie(it.productoId, it.cantidad);
+                                    }
+                                  }}
+                                  placeholder="N° de serie real (mín. 6 caracteres, ej: M9N0KD12F304828)..."
+                                  className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs uppercase outline-none focus:border-emerald-600"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => handleAddSerie(it.productoId, it.cantidad)}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-[#00346F] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#004A99] cursor-pointer"
+                                >
+                                  <Plus className="h-3.5 w-3.5" />
+                                  Agregar
+                                </button>
+                              </div>
+                              {serieErrorMap[it.productoId] && (
+                                <p className="text-[11px] font-bold text-rose-600">
+                                  {serieErrorMap[it.productoId]}
+                                </p>
+                              )}
+                            </div>
+                          )}
+
+                          {list.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5">
+                              {list.map((sn) => (
+                                <span
+                                  key={sn}
+                                  className="inline-flex items-center gap-1.5 rounded-lg bg-white border border-emerald-300 px-2.5 py-1 font-mono text-[11px] font-bold text-emerald-900"
+                                >
+                                  {sn}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveSerie(it.productoId, sn)}
+                                    className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                                  >
+                                    <X className="h-3 w-3" />
+                                  </button>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </>
                       )}
                     </div>
                   );
                 })}
               </div>
+
+              {/* Advertencia de Recepción Parcial (cuando faltan productos sin marcar) */}
+              {showPartialWarning && (() => {
+                const unchecked = verifyingCompra.items.filter((it) => !productosConformesMap[it.productoId]);
+                const checked = verifyingCompra.items.filter((it) => productosConformesMap[it.productoId]);
+                if (unchecked.length === 0) return null;
+                return (
+                  <div className="rounded-xl border-2 border-amber-400 bg-amber-50 p-4 space-y-3">
+                    <div className="flex items-start gap-2.5 text-amber-950">
+                      <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
+                      <div className="space-y-1">
+                        <p className="font-black text-xs">
+                          Advertencia: No se marcaron todos los productos como conformes
+                        </p>
+                        <p className="text-[11px] text-amber-900 leading-relaxed">
+                          Los siguientes productos <strong>NO se marcaron</strong> y <strong>NO se sumarán al stock</strong>:
+                        </p>
+                        <ul className="list-disc pl-4 text-[11px] font-bold text-rose-800 space-y-0.5">
+                          {unchecked.map((it) => (
+                            <li key={it.productoId}>
+                              {it.nombre} ({it.cantidad} un.)
+                            </li>
+                          ))}
+                        </ul>
+                        <p className="text-[11px] text-emerald-800 font-semibold pt-1">
+                          Solo se sumarán al stock: {checked.map((it) => `${it.nombre} (+${it.cantidad} un.)`).join(', ')}.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-amber-950 mb-1">
+                        Justifica el motivo de los productos no recibidos / dañados *
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={motivoIncidenciaParcial}
+                        onChange={(e) => setMotivoIncidenciaParcial(e.target.value)}
+                        placeholder="Ej: La laptop llegó con la pantalla rota / el proveedor no envió este ítem..."
+                        className="w-full rounded-xl border border-amber-300 bg-white px-3 py-2 text-xs text-slate-800 focus:border-amber-600 outline-none"
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowPartialWarning(false)}
+                        className="rounded-lg bg-white border border-slate-300 px-3 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                      >
+                        Volver a revisar
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isSubmitting}
+                        onClick={() => executeApproveReception(true)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 px-3.5 py-1.5 text-[11px] font-black text-white shadow-xs disabled:opacity-50 cursor-pointer"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Aceptar y Sumar solo lo recibido
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Confirmación de rechazo si no procede */}
               {confirmReject && (
@@ -828,7 +988,7 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
                     ) : (
                       <>
                         <CheckCircle2 className="h-4 w-4" />
-                        Aprobar Verificación y Sumar al Stock
+                        Pedido Conforme y Sumar al Stock
                       </>
                     )}
                   </button>

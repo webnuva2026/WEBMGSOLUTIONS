@@ -687,6 +687,8 @@ export async function recepcionarCompra(req: AuthenticatedRequest, res: Response
       preciosVentaPorProducto = {}, // Record<number, number>
       destinosPorProducto = {}, // Record<number, string>
       mostrarEnPosPorProducto = {}, // Record<number, boolean>
+      productosConformesIds, // number[] opcional (recepción parcial por ítem conforme)
+      motivoIncidenciaParcial = '',
     } = req.body;
 
     const [compraRows] = await connection.query<RowDataPacket[]>(
@@ -728,9 +730,39 @@ export async function recepcionarCompra(req: AuthenticatedRequest, res: Response
       [compraId]
     );
 
-    // Validar series requeridas y formato estricto antes de alterar el stock
+    // Determinar qué productos fueron marcados como conformes (soporta recepción parcial)
+    const hasPartialSelection = Array.isArray(productosConformesIds);
+    const conformedSet = hasPartialSelection
+      ? new Set<number>(productosConformesIds.map((id: any) => Number(id)))
+      : null;
+
+    const itemsARecibir = conformedSet
+      ? items.filter((it) => conformedSet.has(Number(it.productoId)))
+      : items;
+    const itemsOmitidos = conformedSet
+      ? items.filter((it) => !conformedSet.has(Number(it.productoId)))
+      : [];
+
+    if (itemsARecibir.length === 0) {
+      res.status(400).json({
+        success: false,
+        message: 'Debe marcar al menos un producto como conforme para ingresar al stock, o rechazar el pedido completo.',
+      });
+      return;
+    }
+
+    const cleanMotivoParcial = String(motivoIncidenciaParcial || '').trim();
+    if (itemsOmitidos.length > 0 && cleanMotivoParcial.length < 3) {
+      res.status(400).json({
+        success: false,
+        message: 'Debe ingresar un motivo / justificación para los productos no conformes o faltantes.',
+      });
+      return;
+    }
+
+    // Validar series requeridas y formato estricto SOLO de los productos conformes antes de alterar el stock
     const blockedSeries = new Set(['123456', '1234567', '12345678', '012345', 'SINSERIE', 'NOAPLICA', 'TEST123', 'PRUEBA1', 'SERIE123']);
-    for (const it of items) {
+    for (const it of itemsARecibir) {
       const providedSeries: string[] = Array.isArray(seriesPorProducto[it.productoId])
         ? seriesPorProducto[it.productoId].map((s: string) => String(s).trim().toUpperCase()).filter(Boolean)
         : [];
@@ -765,7 +797,7 @@ export async function recepcionarCompra(req: AuthenticatedRequest, res: Response
 
     const targetSucursalId = Number(cmp.sucursal_id) || 1;
 
-    for (const it of items) {
+    for (const it of itemsARecibir) {
       const prodId = Number(it.productoId);
       const cant = Number(it.cantidad) || 1;
       const costoUnit = Number(it.costoUnit) || 0;
@@ -879,9 +911,15 @@ export async function recepcionarCompra(req: AuthenticatedRequest, res: Response
       .replace(/^\[PEDIDO_SOLICITADO\]\s*/i, '')
       .replace(/^\[PEDIDO_APROBADO\]\s*/i, '')
       .trim();
+    const partialNote =
+      itemsOmitidos.length > 0
+        ? ` | RECEPCIÓN PARCIAL — No ingresó: ${itemsOmitidos
+            .map((it) => `${it.nombre} (x${it.cantidad})`)
+            .join(', ')} | Motivo: ${cleanMotivoParcial}`
+        : '';
     const finalObs = `[RECIBIDO_ALMACEN] ${docTag} [Recepcionado por: ${receiverName} | ${fechaRecStr}] ${prevCleanObs}${
       observacionesRecepcion.trim() ? ` | Recepción: ${observacionesRecepcion.trim()}` : ''
-    }`;
+    }${partialNote}`;
     const finalCodigo = cleanFactura || cleanGuia || fallbackDocNum || cmp.codigo;
 
     await connection.query(
@@ -891,9 +929,14 @@ export async function recepcionarCompra(req: AuthenticatedRequest, res: Response
 
     await connection.commit();
 
+    const successMsg =
+      itemsOmitidos.length > 0
+        ? `Recepción parcial registrada (${finalCodigo}). Se sumaron ${itemsARecibir.length} de ${items.length} producto(s) al stock. Omitidos: ${itemsOmitidos.map((i) => i.nombre).join(', ')}.`
+        : `Mercadería recepcionada conforme (${finalCodigo}). El stock ya está disponible para Ventas POS y Taller Técnico.`;
+
     res.json({
       success: true,
-      message: `Mercadería recepcionada conforme (${finalCodigo}). El stock ya está disponible para Ventas POS y Taller Técnico.`,
+      message: successMsg,
       codigoComprobante: finalCodigo,
       estado: 'REGISTRADA',
     });

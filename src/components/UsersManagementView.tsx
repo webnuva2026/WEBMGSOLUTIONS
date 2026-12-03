@@ -1073,32 +1073,62 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                               )}
                             </div>
                           </td>
-                          <td className="py-3.5 px-4 text-center">
-                            <button
-                              onClick={() => handleToggleStatus(u)}
-                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer transition-transform hover:scale-105 ${u.estado === 'ACTIVO'
-                                ? 'bg-[#DCFCE7] text-[#166534]'
-                                : 'bg-[#FEE2E2] text-[#991B1B]'
-                                }`}
-                              title="Haga clic para alternar Estado"
-                            >
-                              {u.estado === 'ACTIVO' ? (
-                                <>
-                                  <CheckCircle2 className="w-3 h-3" />
-                                  <span>Activo</span>
-                                </>
-                              ) : (
-                                <>
-                                  <XCircle className="w-3 h-3" />
-                                  <span>Inactivo</span>
-                                </>
-                              )}
-                            </button>
+                          <td className="py-3 px-2.5 text-center">
+                            {(() => {
+                              const isProtectedSuper = u.rol === 'SUPERADMIN' || u.username === 'superadmin';
+                              return (
+                                <button
+                                  type="button"
+                                  disabled={isProtectedSuper}
+                                  onClick={() => handleToggleStatus(u)}
+                                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold transition-transform ${
+                                    isProtectedSuper
+                                      ? 'opacity-70 cursor-not-allowed'
+                                      : 'cursor-pointer hover:scale-105'
+                                  } ${
+                                    u.estado === 'ACTIVO'
+                                      ? 'bg-[#DCFCE7] text-[#166534]'
+                                      : 'bg-[#FEE2E2] text-[#991B1B]'
+                                  }`}
+                                  title={
+                                    isProtectedSuper
+                                      ? 'La cuenta Super Administrador está protegida'
+                                      : 'Haga clic para Activar / Desactivar cuenta'
+                                  }
+                                >
+                                  {u.estado === 'ACTIVO' ? (
+                                    <>
+                                      <CheckCircle2 className="w-3 h-3" />
+                                      <span>Activo</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <XCircle className="w-3 h-3" />
+                                      <span>Inactivo</span>
+                                    </>
+                                  )}
+                                </button>
+                              );
+                            })()}
                           </td>
-                          <td className="py-3.5 px-4 text-slate-500 font-mono text-[11px]">
-                            {u.ultimoAcceso || 'Nunca'}
+                          <td className="py-3 px-2.5 text-slate-500 font-mono text-[11px] whitespace-nowrap">
+                            {(() => {
+                              if (!u.ultimoAcceso || u.ultimoAcceso === 'Nunca') return 'Nunca';
+                              const d = new Date(u.ultimoAcceso);
+                              if (!isNaN(d.getTime())) {
+                                return d.toLocaleString('es-PE', {
+                                  day: '2-digit',
+                                  month: '2-digit',
+                                  year: 'numeric',
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                  hour12: false,
+                                });
+                              }
+                              return u.ultimoAcceso;
+                            })()}
                           </td>
-                          <td className="py-3.5 px-4 text-right">
+                          <td className="py-3 px-3 text-right whitespace-nowrap">
                             <div className="flex items-center justify-end gap-1.5">
                               {u.rol !== 'SUPERADMIN' && (vig.type === 'EXPIRADA' || vig.type === 'POR_VENCER' || u.solicitudRenovacion) && (
                                 <button

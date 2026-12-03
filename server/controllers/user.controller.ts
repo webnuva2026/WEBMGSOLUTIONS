@@ -376,6 +376,13 @@ export async function updateUser(req: AuthenticatedRequest, res: Response): Prom
 
     const currentUserData = existingRows[0];
     const isRootSuperadmin = currentUserData.username === 'superadmin' || currentUserData.email === 'superadmin@mgsolutions.pe' || currentUserData.rol_codigo === 'SUPERADMIN';
+    if (isRootSuperadmin && req.user?.rol !== 'SUPERADMIN') {
+      res.status(403).json({
+        success: false,
+        message: 'Solo un Super Administrador puede modificar la cuenta de otro Super Administrador.',
+      });
+      return;
+    }
     let emailChanged = false;
     let normalizedNewEmail = '';
 
@@ -536,10 +543,11 @@ export async function toggleUserStatus(req: AuthenticatedRequest, res: Response)
     const userId = Number(req.params.id);
     let { estado } = req.body || {};
 
-    // Consultar usuario actual (username y estado) para soportar alternancia automática y validaciones
+    // Consultar usuario actual (username, rol y estado) para soportar alternancia automática y validaciones
     const [targetUser] = await pool.query<RowDataPacket[]>(
-      `SELECT u.id, u.username, e.nombre AS estadoActual
+      `SELECT u.id, u.username, r.codigo AS rolCodigo, e.nombre AS estadoActual
        FROM usuarios u
+       JOIN roles r ON u.rol_id = r.id
        JOIN estados e ON u.estado_id = e.id
        WHERE u.id = ?
        LIMIT 1`,
@@ -568,9 +576,9 @@ export async function toggleUserStatus(req: AuthenticatedRequest, res: Response)
       return;
     }
 
-    // No permitir desactivar la cuenta raíz SUPERADMIN
-    if (targetUser[0].username === 'superadmin' && estado === 'INACTIVO') {
-      res.status(400).json({ success: false, message: 'La cuenta raíz Super Administrador no puede ser desactivada.' });
+    // No permitir desactivar la cuenta raíz SUPERADMIN ni cuentas SUPERADMIN por otros roles
+    if ((targetUser[0].username === 'superadmin' || targetUser[0].rolCodigo === 'SUPERADMIN') && estado === 'INACTIVO') {
+      res.status(403).json({ success: false, message: 'Las cuentas Super Administrador no pueden ser desactivadas.' });
       return;
     }
 
@@ -686,6 +694,26 @@ export async function resetUserPassword(req: AuthenticatedRequest, res: Response
   try {
     const userId = Number(req.params.id);
     const { nuevaPassword } = req.body || {};
+
+    // Proteger cuentas SUPERADMIN si el solicitante no es SUPERADMIN
+    const [targetRoleRows] = await pool.query<RowDataPacket[]>(
+      `SELECT u.username, r.codigo AS rolCodigo
+       FROM usuarios u
+       JOIN roles r ON u.rol_id = r.id
+       WHERE u.id = ? LIMIT 1`,
+      [userId]
+    );
+    if (targetRoleRows.length === 0) {
+      res.status(404).json({ success: false, message: 'Usuario no encontrado.' });
+      return;
+    }
+    if ((targetRoleRows[0].username === 'superadmin' || targetRoleRows[0].rolCodigo === 'SUPERADMIN') && req.user?.rol !== 'SUPERADMIN') {
+      res.status(403).json({
+        success: false,
+        message: 'Solo un Super Administrador puede restablecer la contraseña de un Super Administrador.',
+      });
+      return;
+    }
 
     let finalPassword = '';
     if (nuevaPassword && typeof nuevaPassword === 'string' && nuevaPassword.trim().length > 0) {

@@ -161,6 +161,8 @@ export const purchaseService = {
       preciosVentaPorProducto?: Record<number, number>;
       destinosPorProducto?: Record<number, string>;
       mostrarEnPosPorProducto?: Record<number, boolean>;
+      productosConformesIds?: number[];
+      motivoIncidenciaParcial?: string;
     }
   ): Promise<{ success: boolean; codigoComprobante?: string; estado?: string; message?: string }> {
     try {
