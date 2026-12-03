@@ -169,7 +169,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
   // Item selector in form
   const [searchProductQuery, setSearchProductQuery] = useState('');
   const [selectedProductId, setSelectedProductId] = useState<number | ''>('');
-  const [itemCantidad, setItemCantidad] = useState<number>(1);
+  const [itemCantidad, setItemCantidad] = useState<number | ''>(1);
   const [itemPrecioCosto, setItemPrecioCosto] = useState<number | string>(0);
 
   // --- CATÁLOGO MAESTRO (Categoría → Marca → Modelo) ---
@@ -258,7 +258,8 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
       onShowToast('Costo requerido', 'Ingrese el costo unitario de compra pactado.', 'warning');
       return;
     }
-    if (itemCantidad <= 0) {
+    const qty = Number(itemCantidad) || 0;
+    if (qty <= 0) {
       onShowToast('Cantidad inválida', 'La cantidad debe ser mayor a 0.', 'warning');
       return;
     }
@@ -289,9 +290,9 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
         nombre,
         categoria: cat?.nombre || '',
         marca: marca.nombre,
-        cantidad: itemCantidad,
+        cantidad: qty,
         precioCostoUnitario: costo,
-        subtotal: itemCantidad * costo,
+        subtotal: qty * costo,
         requiereSerie: true,
         series: [],
       };
@@ -423,7 +424,8 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
       onShowToast('Atención', 'Por favor selecciona un producto del catálogo.', 'warning');
       return;
     }
-    if (itemCantidad <= 0) {
+    const qty = Number(itemCantidad) || 0;
+    if (qty <= 0) {
       onShowToast('Cantidad inválida', 'La cantidad debe ser mayor a 0.', 'warning');
       return;
     }
@@ -439,7 +441,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
     const existingIndex = cartItems.findIndex((item) => item.productoId === selectedProductObj.id);
     if (existingIndex >= 0) {
       const updated = [...cartItems];
-      updated[existingIndex].cantidad += itemCantidad;
+      updated[existingIndex].cantidad += qty;
       updated[existingIndex].precioCostoUnitario = costoNum;
       updated[existingIndex].subtotal = updated[existingIndex].cantidad * costoNum;
       updated[existingIndex].requiereSerie = true;
@@ -451,9 +453,9 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
         nombre: selectedProductObj.nombre,
         categoria: selectedProductObj.categoriaNombre,
         marca: selectedProductObj.marcaNombre,
-        cantidad: itemCantidad,
+        cantidad: qty,
         precioCostoUnitario: costoNum,
-        subtotal: itemCantidad * costoNum,
+        subtotal: qty * costoNum,
         requiereSerie: true,
         series: [],
       };
@@ -1643,7 +1645,23 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                                 type="number"
                                 min="1"
                                 value={itemCantidad}
-                                onChange={(e) => setItemCantidad(Math.max(1, parseInt(e.target.value) || 1))}
+                                onFocus={(e) => e.target.select()}
+                                onChange={(e) => {
+                                  const raw = e.target.value;
+                                  if (raw === '') {
+                                    setItemCantidad('');
+                                    return;
+                                  }
+                                  const parsed = parseInt(raw, 10);
+                                  if (!isNaN(parsed) && parsed >= 0) {
+                                    setItemCantidad(parsed);
+                                  }
+                                }}
+                                onBlur={() => {
+                                  if (itemCantidad === '' || Number(itemCantidad) < 1) {
+                                    setItemCantidad(1);
+                                  }
+                                }}
                                 className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-black text-slate-800"
                               />
                             </div>
@@ -1699,7 +1717,23 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                             type="number"
                             min="1"
                             value={itemCantidad}
-                            onChange={(e) => setItemCantidad(Math.max(1, parseInt(e.target.value) || 1))}
+                            onFocus={(e) => e.target.select()}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              if (raw === '') {
+                                setItemCantidad('');
+                                return;
+                              }
+                              const parsed = parseInt(raw, 10);
+                              if (!isNaN(parsed) && parsed >= 0) {
+                                setItemCantidad(parsed);
+                              }
+                            }}
+                            onBlur={() => {
+                              if (itemCantidad === '' || Number(itemCantidad) < 1) {
+                                setItemCantidad(1);
+                              }
+                            }}
                             className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-black text-slate-900 outline-none focus:border-indigo-600"
                           />
                         </div>
