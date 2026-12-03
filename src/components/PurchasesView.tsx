@@ -1206,21 +1206,6 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1.1fr_0.9fr]">
             {/* Left side: Invoice & Items Picker */}
             <div className="space-y-6">
-              {/* Banner informativo del flujo separado */}
-              <div className="rounded-2xl border border-blue-200 bg-gradient-to-r from-[#EFF4FF] to-indigo-50/60 p-4 shadow-xs flex items-start gap-3">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#00346F] text-white">
-                  <Send className="h-4 w-4" />
-                </div>
-                <div>
-                  <p className="text-xs font-black text-[#00346F]">
-                    Emisión de Solicitud / Orden de Compra al Proveedor
-                  </p>
-                  <p className="mt-0.5 text-[11px] text-slate-600 leading-relaxed">
-                    Al emitir el pedido, el sistema genera el código oficial <strong>OC-XXXXX</strong> y envía el comprobante al correo fijo del proveedor. <strong>No altera el stock</strong>: cuando llegue la mercadería con dicho comprobante, el área de <strong>Almacén & Recepción</strong> verificará el pedido y aprobará el ingreso al inventario.
-                  </p>
-                </div>
-              </div>
-
               {/* Document Header Form */}
               <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
                 <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
