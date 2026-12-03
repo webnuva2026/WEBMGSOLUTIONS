@@ -337,6 +337,21 @@ export async function getCompras(req: AuthenticatedRequest, res: Response): Prom
         docFisicoRecepcion = matchDoc[1].trim();
       }
 
+      let recepcionParcial = false;
+      let productosOmitidos: string[] = [];
+      let motivoIncidenciaParcial = '';
+      const matchParcial = rawObs.match(
+        /RECEPCI[ÓO]N PARCIAL\s*[—-]\s*No ingres[óo]:\s*([^|]+?)(?:\s*\|\s*Motivo:\s*(.+))?$/i
+      );
+      if (matchParcial) {
+        recepcionParcial = true;
+        productosOmitidos = (matchParcial[1] || '')
+          .split(',')
+          .map((s) => s.replace(/\s*\(x\d+\)\s*$/i, '').trim())
+          .filter(Boolean);
+        motivoIncidenciaParcial = (matchParcial[2] || '').trim();
+      }
+
       const cleanObs = rawObs
         .replace(/^\[PEDIDO_SOLICITADO\]\s*/i, '')
         .replace(/^\[PEDIDO_APROBADO\]\s*/i, '')
@@ -388,6 +403,9 @@ export async function getCompras(req: AuthenticatedRequest, res: Response): Prom
         recepcionadoPor: recepcionadoPor || undefined,
         fechaRecepcion: fechaRecepcion || undefined,
         docFisicoRecepcion: docFisicoRecepcion || undefined,
+        recepcionParcial,
+        productosOmitidos: productosOmitidos.length > 0 ? productosOmitidos : undefined,
+        motivoIncidenciaParcial: motivoIncidenciaParcial || undefined,
         observaciones: cleanObs,
       };
     });

@@ -2092,6 +2092,8 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                                     ? 'bg-amber-100 text-amber-800 border border-amber-300'
                                     : isAprobado
                                     ? 'bg-blue-100 text-blue-800 border border-blue-300'
+                                    : compra.recepcionParcial
+                                    ? 'bg-amber-100 text-amber-900 border border-amber-300'
                                     : 'bg-emerald-100 text-emerald-700'
                                 }`}
                               >
@@ -2099,8 +2101,15 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                                   ? '❌ ANULADO'
                                   : isSolicitado || isAprobado
                                   ? '⏳ ENVIADO (Pendiente en Almacén)'
+                                  : compra.recepcionParcial
+                                  ? '⚠️ RECEPCIÓN PARCIAL'
                                   : '✅ VERIFICADO Y EN STOCK'}
                               </span>
+                              {compra.recepcionParcial && compra.productosOmitidos && compra.productosOmitidos.length > 0 && (
+                                <p className="text-[9px] text-rose-700 font-bold mt-0.5 max-w-[170px] mx-auto truncate" title={`No ingresó: ${compra.productosOmitidos.join(', ')}`}>
+                                  No ingresó: {compra.productosOmitidos.join(', ')}
+                                </p>
+                              )}
                               {compra.recepcionadoPor && (
                                 <p className="text-[9px] text-emerald-700 font-medium mt-0.5">
                                   📦 Verificado por: {compra.recepcionadoPor.split('-')[0].trim()}
@@ -2325,6 +2334,26 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                 </div>
               </div>
 
+              {/* Alerta de Recepción Parcial si hubo productos omitidos / dañados */}
+              {selectedCompraDetail.recepcionParcial && (
+                <div className="mt-4 rounded-xl border-2 border-amber-300 bg-amber-50 p-3.5 space-y-1.5 text-xs">
+                  <div className="flex items-center gap-1.5 font-black text-amber-950">
+                    <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+                    <span>Incidencia de Recepción Parcial en Almacén</span>
+                  </div>
+                  {selectedCompraDetail.productosOmitidos && selectedCompraDetail.productosOmitidos.length > 0 && (
+                    <p className="text-rose-800 font-bold text-[11px]">
+                      Productos NO ingresados al stock: <span className="underline">{selectedCompraDetail.productosOmitidos.join(', ')}</span>
+                    </p>
+                  )}
+                  {selectedCompraDetail.motivoIncidenciaParcial && (
+                    <p className="text-amber-950 bg-white/80 rounded-lg border border-amber-200 px-2.5 py-1.5 text-[11px]">
+                      <strong>Motivo justificado por almacén:</strong> {selectedCompraDetail.motivoIncidenciaParcial}
+                    </p>
+                  )}
+                </div>
+              )}
+
               {/* Items Table */}
               <div className="mt-4 overflow-hidden rounded-xl border border-slate-200">
                 <table className="w-full text-left text-xs">
@@ -2333,20 +2362,49 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                       <th className="px-3 py-2.5">Código</th>
                       <th className="px-3 py-2.5">Descripción del Producto</th>
                       <th className="px-3 py-2.5 text-center">Cant.</th>
+                      {selectedCompraDetail.estado === 'REGISTRADA' && (
+                        <th className="px-3 py-2.5 text-center">Estado</th>
+                      )}
                       <th className="px-3 py-2.5 text-right">Costo Unit.</th>
                       <th className="px-3 py-2.5 text-right">Subtotal</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {selectedCompraDetail.items.map((item, i) => (
-                      <tr key={i} className="hover:bg-slate-50/50">
-                        <td className="px-3 py-2.5 font-mono text-slate-500">{item.codigo}</td>
-                        <td className="px-3 py-2.5 font-semibold text-slate-800">{item.nombre}</td>
-                        <td className="px-3 py-2.5 text-center font-bold text-slate-900">{item.cantidad}</td>
-                        <td className="px-3 py-2.5 text-right font-mono">S/ {item.precioCostoUnitario.toFixed(2)}</td>
-                        <td className="px-3 py-2.5 text-right font-mono font-black text-[#00346F]">S/ {item.subtotal.toFixed(2)}</td>
-                      </tr>
-                    ))}
+                    {selectedCompraDetail.items.map((item, i) => {
+                      const normName = item.nombre.trim().toLowerCase();
+                      const omitted = Boolean(
+                        selectedCompraDetail.productosOmitidos?.some((o) => {
+                          const oNorm = o.trim().toLowerCase();
+                          return oNorm === normName || normName.includes(oNorm) || oNorm.includes(normName);
+                        })
+                      );
+                      return (
+                        <tr key={i} className={omitted ? 'bg-rose-50/50' : 'hover:bg-slate-50/50'}>
+                          <td className="px-3 py-2.5 font-mono text-slate-500">{item.codigo}</td>
+                          <td className={`px-3 py-2.5 font-semibold ${omitted ? 'text-rose-800 line-through' : 'text-slate-800'}`}>
+                            {item.nombre}
+                          </td>
+                          <td className="px-3 py-2.5 text-center font-bold text-slate-900">{item.cantidad}</td>
+                          {selectedCompraDetail.estado === 'REGISTRADA' && (
+                            <td className="px-3 py-2.5 text-center">
+                              {omitted ? (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 text-rose-700 border border-rose-200 px-2 py-0.5 text-[10px] font-bold">
+                                  ✕ No ingresó
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold">
+                                  ✓ Ingresado
+                                </span>
+                              )}
+                            </td>
+                          )}
+                          <td className="px-3 py-2.5 text-right font-mono">S/ {item.precioCostoUnitario.toFixed(2)}</td>
+                          <td className={`px-3 py-2.5 text-right font-mono font-black ${omitted ? 'text-rose-400 line-through' : 'text-[#00346F]'}`}>
+                            S/ {item.subtotal.toFixed(2)}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

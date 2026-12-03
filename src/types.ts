@@ -422,6 +422,9 @@ export interface Compra {
   recepcionadoPor?: string;
   fechaRecepcion?: string;
   docFisicoRecepcion?: string;
+  recepcionParcial?: boolean;
+  productosOmitidos?: string[];
+  motivoIncidenciaParcial?: string;
   destinoPedido?: 'VENTA' | 'SERVICIO_TALLER' | 'MIXTO';
   observaciones?: string;
 }

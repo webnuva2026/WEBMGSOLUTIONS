@@ -116,10 +116,24 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
     [scopedCompras]
   );
 
+  const isItemOmitted = (compra: Compra, itemName: string) => {
+    if (!compra.productosOmitidos || compra.productosOmitidos.length === 0) return false;
+    const norm = itemName.trim().toLowerCase();
+    return compra.productosOmitidos.some((o) => {
+      const oNorm = o.trim().toLowerCase();
+      return oNorm === norm || norm.includes(oNorm) || oNorm.includes(norm);
+    });
+  };
+
   const totalUnitsReceived = useMemo(
     () =>
       receivedOrders.reduce(
-        (sum, c) => sum + c.items.reduce((acc, it) => acc + Number(it.cantidad || 0), 0),
+        (sum, c) =>
+          sum +
+          c.items.reduce(
+            (acc, it) => (isItemOmitted(c, it.nombre) ? acc : acc + Number(it.cantidad || 0)),
+            0
+          ),
         0
       ),
     [receivedOrders]
@@ -551,15 +565,24 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
                               ? 'bg-rose-100 text-rose-700'
                               : isPending
                                 ? 'bg-amber-100 text-amber-800 border border-amber-300'
-                                : 'bg-emerald-100 text-emerald-700'
+                                : c.recepcionParcial
+                                  ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                                  : 'bg-emerald-100 text-emerald-700'
                               }`}
                           >
                             {c.estado === 'ANULADA'
                               ? '❌ Rechazado / Anulado'
                               : isPending
                                 ? '⏳ Pendiente de Verificación'
-                                : '✅ Aprobado y en Stock'}
+                                : c.recepcionParcial
+                                  ? '⚠️ Recepción Parcial'
+                                  : '✅ Aprobado y en Stock'}
                           </span>
+                          {c.recepcionParcial && c.productosOmitidos && c.productosOmitidos.length > 0 && (
+                            <p className="text-[9px] text-rose-700 font-bold mt-0.5 max-w-[170px] mx-auto truncate" title={`No ingresó: ${c.productosOmitidos.join(', ')}`}>
+                              No ingresó: {c.productosOmitidos.join(', ')}
+                            </p>
+                          )}
                           {c.recepcionadoPor && (
                             <p className="text-[9px] text-emerald-700 mt-0.5 font-medium">
                               Verificó: {c.recepcionadoPor.split('-')[0].trim()}
@@ -728,13 +751,12 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
                   return (
                     <div
                       key={it.productoId}
-                      className={`rounded-xl border p-4 space-y-3 transition-colors ${
-                        complete
-                          ? 'border-emerald-300 bg-emerald-50/40'
-                          : isConforme
+                      className={`rounded-xl border p-4 space-y-3 transition-colors ${complete
+                        ? 'border-emerald-300 bg-emerald-50/40'
+                        : isConforme
                           ? 'border-blue-300 bg-blue-50/20'
                           : 'border-slate-200 bg-slate-50/80'
-                      }`}
+                        }`}
                     >
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex items-start gap-2.5">
@@ -759,11 +781,10 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
                                 {it.codigo || 'PROD'}
                               </span>
                               <span
-                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                                  isConforme
-                                    ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                                    : 'bg-slate-200/80 text-slate-600'
-                                }`}
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${isConforme
+                                  ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                  : 'bg-slate-200/80 text-slate-600'
+                                  }`}
                               >
                                 {isConforme ? '✓ Producto conforme' : 'Pendiente de marcar'}
                               </span>
@@ -780,9 +801,8 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
                           </span>
                           {isConforme && (
                             <p
-                              className={`text-[10px] font-bold mt-1 ${
-                                complete ? 'text-emerald-700' : 'text-amber-700'
-                              }`}
+                              className={`text-[10px] font-bold mt-1 ${complete ? 'text-emerald-700' : 'text-amber-700'
+                                }`}
                             >
                               Series: {list.length} / {it.cantidad}
                             </p>
@@ -1045,25 +1065,65 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
                 )}
               </div>
             </div>
+            {detailCompra.recepcionParcial && (
+              <div className="rounded-xl border-2 border-amber-300 bg-amber-50 p-3.5 space-y-1.5 text-[11px]">
+                <div className="flex items-center gap-1.5 font-black text-amber-950">
+                  <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+                  <span>Incidencia: Recepción Parcial en Almacén</span>
+                </div>
+                {detailCompra.productosOmitidos && detailCompra.productosOmitidos.length > 0 && (
+                  <p className="text-rose-800 font-bold">
+                    No ingresó al stock: <span className="underline">{detailCompra.productosOmitidos.join(', ')}</span>
+                  </p>
+                )}
+                {detailCompra.motivoIncidenciaParcial && (
+                  <p className="text-amber-950 bg-white/80 rounded-lg border border-amber-200 px-2.5 py-1.5">
+                    <strong>Motivo registrado:</strong> {detailCompra.motivoIncidenciaParcial}
+                  </p>
+                )}
+              </div>
+            )}
+
             <div className="overflow-hidden rounded-xl border border-slate-200">
               <table className="w-full text-left">
                 <thead className="bg-slate-100 text-[10px] font-bold uppercase text-slate-600">
                   <tr>
                     <th className="px-3 py-2">Producto</th>
                     <th className="px-3 py-2 text-center">Cant.</th>
+                    <th className="px-3 py-2 text-center">Estado Almacén</th>
                     <th className="px-3 py-2 text-right">Subtotal</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {detailCompra.items.map((it, i) => (
-                    <tr key={i}>
-                      <td className="px-3 py-2 font-semibold text-slate-800">{it.nombre}</td>
-                      <td className="px-3 py-2 text-center font-bold">{it.cantidad}</td>
-                      <td className="px-3 py-2 text-right font-mono font-bold text-[#00346F]">
-                        S/ {Number(it.subtotal).toFixed(2)}
-                      </td>
-                    </tr>
-                  ))}
+                  {detailCompra.items.map((it, i) => {
+                    const omitted = isItemOmitted(detailCompra, it.nombre);
+                    return (
+                      <tr key={i} className={omitted ? 'bg-rose-50/50' : ''}>
+                        <td className={`px-3 py-2 font-semibold ${omitted ? 'text-rose-800 line-through' : 'text-slate-800'}`}>
+                          {it.nombre}
+                        </td>
+                        <td className="px-3 py-2 text-center font-bold">{it.cantidad}</td>
+                        <td className="px-3 py-2 text-center">
+                          {detailCompra.estado === 'REGISTRADA' ? (
+                            omitted ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 text-rose-700 border border-rose-200 px-2 py-0.5 text-[10px] font-bold">
+                                ✕ No ingresó
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold">
+                                ✓ Ingresado
+                              </span>
+                            )
+                          ) : (
+                            <span className="text-[10px] text-slate-400 italic">Pendiente</span>
+                          )}
+                        </td>
+                        <td className={`px-3 py-2 text-right font-mono font-bold ${omitted ? 'text-rose-400 line-through' : 'text-[#00346F]'}`}>
+                          S/ {Number(it.subtotal).toFixed(2)}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
