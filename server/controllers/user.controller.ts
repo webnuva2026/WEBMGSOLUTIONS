@@ -91,6 +91,16 @@ function formatearUsuarioResponse(u: RowDataPacket) {
  */
 export async function getUsers(req: AuthenticatedRequest, res: Response): Promise<void> {
   try {
+    const isSuperAdmin = String(req.user?.rol || '').toUpperCase() === 'SUPERADMIN';
+    const userBranchId = req.user?.sucursalId ? Number(req.user.sucursalId) : null;
+
+    let whereClause = '';
+    const params: any[] = [];
+    if (!isSuperAdmin && userBranchId) {
+      whereClause = "WHERE u.sucursal_id = ? AND r.codigo != 'SUPERADMIN'";
+      params.push(userBranchId);
+    }
+
     const [rows] = await pool.query<RowDataPacket[]>(
       `SELECT u.id, u.username, u.nombre_completo, u.email,
               u.telefono_cifrado, COALESCE(td.codigo, 'DNI') AS tipo_documento, u.numero_documento_cifrado,
@@ -104,7 +114,9 @@ export async function getUsers(req: AuthenticatedRequest, res: Response): Promis
        JOIN estados e ON u.estado_id = e.id
        LEFT JOIN tipos_documento td ON u.tipo_documento_id = td.id
        LEFT JOIN sucursales s ON u.sucursal_id = s.id
-       ORDER BY u.id ASC`
+       ${whereClause}
+       ORDER BY u.id ASC`,
+      params
     );
 
     const usuarios = rows.map((u) => formatearUsuarioResponse(u));
@@ -280,6 +292,13 @@ export async function createUser(req: AuthenticatedRequest, res: Response): Prom
       }
     }
 
+    // Si el creador no es SUPERADMIN y tiene sede asignada, forzar que el nuevo usuario pertenezca a su misma sede
+    const isCallerSuperAdmin = String(req.user?.rol || '').toUpperCase() === 'SUPERADMIN';
+    const effectiveSucursalId =
+      !isCallerSuperAdmin && req.user?.sucursalId
+        ? Number(req.user.sucursalId)
+        : (sucursalId || null);
+
     // Insertar usuario
     const [result] = await pool.query<ResultSetHeader>(
       `INSERT INTO usuarios (
@@ -297,7 +316,7 @@ export async function createUser(req: AuthenticatedRequest, res: Response): Prom
         tipoDocId,
         documentoCifrado,
         rol.id,
-        sucursalId || null,
+        effectiveSucursalId,
         cleanFechaVigencia,
         adminId,
       ]
@@ -363,7 +382,7 @@ export async function updateUser(req: AuthenticatedRequest, res: Response): Prom
 
     // Verificar que el usuario exista y obtener datos actuales para detectar cambios
     const [existingRows] = await pool.query<RowDataPacket[]>(
-      `SELECT u.id, u.email, u.nombre_completo, u.username, r.codigo AS rol_codigo 
+      `SELECT u.id, u.email, u.nombre_completo, u.username, u.sucursal_id, r.codigo AS rol_codigo 
        FROM usuarios u
        JOIN roles r ON u.rol_id = r.id
        WHERE u.id = ? LIMIT 1`,
@@ -376,10 +395,18 @@ export async function updateUser(req: AuthenticatedRequest, res: Response): Prom
 
     const currentUserData = existingRows[0];
     const isRootSuperadmin = currentUserData.username === 'superadmin' || currentUserData.email === 'superadmin@mgsolutions.pe' || currentUserData.rol_codigo === 'SUPERADMIN';
-    if (isRootSuperadmin && req.user?.rol !== 'SUPERADMIN') {
+    const isCallerSuperAdmin = String(req.user?.rol || '').toUpperCase() === 'SUPERADMIN';
+    if (isRootSuperadmin && !isCallerSuperAdmin) {
       res.status(403).json({
         success: false,
         message: 'Solo un Super Administrador puede modificar la cuenta de otro Super Administrador.',
+      });
+      return;
+    }
+    if (!isCallerSuperAdmin && req.user?.sucursalId && Number(currentUserData.sucursal_id) !== Number(req.user.sucursalId)) {
+      res.status(403).json({
+        success: false,
+        message: 'Solo puede editar usuarios pertenecientes a su propia sede.',
       });
       return;
     }
@@ -462,7 +489,11 @@ export async function updateUser(req: AuthenticatedRequest, res: Response): Prom
         }
       }
     }
-    if (sucursalId !== undefined) { updates.push('sucursal_id = ?'); params.push(sucursalId || null); }
+    if (sucursalId !== undefined) {
+      const targetSucursal = !isCallerSuperAdmin && req.user?.sucursalId ? Number(req.user.sucursalId) : (sucursalId || null);
+      updates.push('sucursal_id = ?');
+      params.push(targetSucursal);
+    }
     if (req.body.fechaVigencia !== undefined) {
       const cleanVig = req.body.fechaVigencia && String(req.body.fechaVigencia).trim()
         ? String(req.body.fechaVigencia).trim().slice(0, 10)
@@ -543,9 +574,9 @@ export async function toggleUserStatus(req: AuthenticatedRequest, res: Response)
     const userId = Number(req.params.id);
     let { estado } = req.body || {};
 
-    // Consultar usuario actual (username, rol y estado) para soportar alternancia automática y validaciones
+    // Consultar usuario actual (username, rol, sede y estado) para soportar alternancia automática y validaciones
     const [targetUser] = await pool.query<RowDataPacket[]>(
-      `SELECT u.id, u.username, r.codigo AS rolCodigo, e.nombre AS estadoActual
+      `SELECT u.id, u.username, u.sucursal_id, r.codigo AS rolCodigo, e.nombre AS estadoActual
        FROM usuarios u
        JOIN roles r ON u.rol_id = r.id
        JOIN estados e ON u.estado_id = e.id
@@ -556,6 +587,15 @@ export async function toggleUserStatus(req: AuthenticatedRequest, res: Response)
 
     if (targetUser.length === 0) {
       res.status(404).json({ success: false, message: 'Usuario no encontrado.' });
+      return;
+    }
+
+    const isCallerSuperAdmin = String(req.user?.rol || '').toUpperCase() === 'SUPERADMIN';
+    if (!isCallerSuperAdmin && req.user?.sucursalId && Number(targetUser[0].sucursal_id) !== Number(req.user.sucursalId)) {
+      res.status(403).json({
+        success: false,
+        message: 'Solo puede activar o desactivar usuarios pertenecientes a su propia sede.',
+      });
       return;
     }
 
@@ -695,9 +735,9 @@ export async function resetUserPassword(req: AuthenticatedRequest, res: Response
     const userId = Number(req.params.id);
     const { nuevaPassword } = req.body || {};
 
-    // Proteger cuentas SUPERADMIN si el solicitante no es SUPERADMIN
+    // Proteger cuentas SUPERADMIN y validar sede si el solicitante no es SUPERADMIN
     const [targetRoleRows] = await pool.query<RowDataPacket[]>(
-      `SELECT u.username, r.codigo AS rolCodigo
+      `SELECT u.username, u.sucursal_id, r.codigo AS rolCodigo
        FROM usuarios u
        JOIN roles r ON u.rol_id = r.id
        WHERE u.id = ? LIMIT 1`,
@@ -707,10 +747,18 @@ export async function resetUserPassword(req: AuthenticatedRequest, res: Response
       res.status(404).json({ success: false, message: 'Usuario no encontrado.' });
       return;
     }
-    if ((targetRoleRows[0].username === 'superadmin' || targetRoleRows[0].rolCodigo === 'SUPERADMIN') && req.user?.rol !== 'SUPERADMIN') {
+    const isCallerSuperAdmin = String(req.user?.rol || '').toUpperCase() === 'SUPERADMIN';
+    if ((targetRoleRows[0].username === 'superadmin' || targetRoleRows[0].rolCodigo === 'SUPERADMIN') && !isCallerSuperAdmin) {
       res.status(403).json({
         success: false,
         message: 'Solo un Super Administrador puede restablecer la contraseña de un Super Administrador.',
+      });
+      return;
+    }
+    if (!isCallerSuperAdmin && req.user?.sucursalId && Number(targetRoleRows[0].sucursal_id) !== Number(req.user.sucursalId)) {
+      res.status(403).json({
+        success: false,
+        message: 'Solo puede restablecer contraseñas de usuarios pertenecientes a su propia sede.',
       });
       return;
     }
@@ -824,7 +872,7 @@ export async function gestionarRenovacionUsuario(req: AuthenticatedRequest, res:
     }
 
     const [rows] = await pool.query<RowDataPacket[]>(
-      'SELECT id, nombre_completo, username FROM usuarios WHERE id = ? LIMIT 1',
+      'SELECT id, nombre_completo, username, sucursal_id FROM usuarios WHERE id = ? LIMIT 1',
       [userId]
     );
     if (rows.length === 0) {
@@ -833,6 +881,14 @@ export async function gestionarRenovacionUsuario(req: AuthenticatedRequest, res:
     }
 
     const u = rows[0];
+    const isCallerSuperAdmin = String(req.user?.rol || '').toUpperCase() === 'SUPERADMIN';
+    if (!isCallerSuperAdmin && req.user?.sucursalId && Number(u.sucursal_id) !== Number(req.user.sucursalId)) {
+      res.status(403).json({
+        success: false,
+        message: 'Solo puede gestionar renovaciones de usuarios pertenecientes a su propia sede.',
+      });
+      return;
+    }
 
     if (accion === 'RENOVAR') {
       const cleanFecha =

@@ -135,8 +135,9 @@ export function requirePermission(moduloCodigo: string, ...rolesFallback: string
       return;
     }
 
-    // 1. Acceso total para Superadmin y Admin
-    if (req.user.rol === 'SUPERADMIN' || req.user.rol === 'ADMIN') {
+    // 1. Acceso total para Superadmin y Admin (incluye rol personalizado ADMINISTRADOR)
+    const rolUpper = String(req.user.rol || '').toUpperCase();
+    if (rolUpper === 'SUPERADMIN' || rolUpper === 'ADMIN' || rolUpper === 'ADMINISTRADOR') {
       next();
       return;
     }

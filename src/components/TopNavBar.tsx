@@ -167,7 +167,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
   const [showSedeDropdown, setShowSedeDropdown] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
 
-  const isSuperAdmin = currentUser?.rol === 'SUPERADMIN' || currentUser?.rol === 'ADMIN';
+  const isSuperAdmin = currentUser?.rol === 'SUPERADMIN';
   const canAccessUsuarios =
     isSuperAdmin || hasModuleAccess(currentUser?.modulosPermitidos, 'usuarios');
   const canAccessEmpresa =

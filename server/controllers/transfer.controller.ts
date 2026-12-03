@@ -3,7 +3,7 @@ import { pool } from '../config/db';
 import { RowDataPacket, ResultSetHeader } from 'mysql2';
 import { AuthenticatedRequest } from '../middlewares/auth';
 
-const isGlobalAdminRole = (rol?: string) => rol === 'SUPERADMIN' || rol === 'ADMIN';
+const isGlobalAdminRole = (rol?: string) => String(rol || '').toUpperCase() === 'SUPERADMIN';
 
 /**
  * GET /api/almacen/movimientos

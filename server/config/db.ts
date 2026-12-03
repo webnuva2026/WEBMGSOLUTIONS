@@ -13,6 +13,7 @@ export const pool = mysql.createPool({
   connectionLimit: 10,
   queueLimit: 0,
   charset: 'utf8mb4',
+  timezone: process.env.DB_TIMEZONE || (process.env.NODE_ENV === 'production' ? 'Z' : 'local'),
   ssl:
     process.env.DB_SSL === 'true' || process.env.NODE_ENV === 'production'
       ? { minVersion: 'TLSv1.2', rejectUnauthorized: false }

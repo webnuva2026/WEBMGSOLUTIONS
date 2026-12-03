@@ -90,7 +90,7 @@ export const InventoryTransfersView: React.FC<InventoryTransfersViewProps> = ({
 
   const normalizedRole = String(currentUserRole || '').toUpperCase();
   const isSuperAdmin = normalizedRole === 'SUPERADMIN';
-  const isGlobalAdmin = normalizedRole === 'SUPERADMIN' || normalizedRole === 'ADMIN';
+  const isGlobalAdmin = normalizedRole === 'SUPERADMIN';
   const isAdminOrAlmacenGlobalRole = [
     'SUPERADMIN',
     'ADMIN',

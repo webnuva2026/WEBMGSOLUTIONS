@@ -129,7 +129,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
   const [selectedProveedorId, setSelectedProveedorId] = useState<number | ''>(proveedores[0]?.id || '');
   const [tipoComprobante, setTipoComprobante] = useState<'FACTURA' | 'BOLETA' | 'GUIA_REMISION'>('FACTURA');
   const [serieNumero, setSerieNumero] = useState('');
-  const isGlobalAdmin = currentUser?.rol === 'SUPERADMIN' || currentUser?.rol === 'ADMIN';
+  const isGlobalAdmin = currentUser?.rol === 'SUPERADMIN';
   const normalizeBranchName = (val?: string | null) =>
     (val || '')
       .normalize('NFD')

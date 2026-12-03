@@ -84,7 +84,7 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
   const [showPartialWarning, setShowPartialWarning] = useState<boolean>(false);
   const [motivoIncidenciaParcial, setMotivoIncidenciaParcial] = useState<string>('');
 
-  const isGlobalAdmin = currentUser.rol === 'SUPERADMIN' || currentUser.rol === 'ADMIN';
+  const isGlobalAdmin = currentUser.rol === 'SUPERADMIN';
   const normalizeBranch = (val?: string | null) =>
     (val || '')
       .normalize('NFD')

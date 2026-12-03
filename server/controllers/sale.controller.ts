@@ -612,7 +612,7 @@ export async function enviarComprobanteEmail(req: AuthenticatedRequest, res: Res
         clienteDireccion: v.clienteDireccion || saleData?.clienteDireccion || 'Chiclayo, Perú',
         codigoComprobante: v.codigoComprobante || saleData?.codigoComprobante || 'B001-000101',
         tipoComprobante: v.tipoComprobanteNombre || saleData?.tipoComprobante || 'BOLETA DE VENTA ELECTRÓNICA',
-        fechaVenta: v.fechaVenta ? new Date(v.fechaVenta).toLocaleString('es-PE', { hour12: false }) : (saleData?.fecha || new Date().toLocaleString('es-PE', { hour12: false })),
+        fechaVenta: v.fechaVenta ? new Date(v.fechaVenta).toLocaleString('es-PE', { timeZone: 'America/Lima', hour12: false }) : (saleData?.fecha || new Date().toLocaleString('es-PE', { timeZone: 'America/Lima', hour12: false })),
         vendedorNombre: v.vendedorNombre || saleData?.vendedorNombre || 'Cajero MG Solutions',
         sucursalNombre: v.sucursalNombre || saleData?.sucursal || 'Principal - Chiclayo Centro',
         metodoPago: v.metodoPagoNombre || saleData?.metodoPago || 'EFECTIVO',

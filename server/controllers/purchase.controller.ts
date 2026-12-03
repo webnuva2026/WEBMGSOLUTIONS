@@ -4,7 +4,7 @@ import { RowDataPacket, ResultSetHeader } from 'mysql2';
 import { dispatchEmail } from '../utils/mailer';
 import { AuthenticatedRequest } from '../middlewares/auth';
 
-const isGlobalAdminRole = (rol?: string) => rol === 'SUPERADMIN' || rol === 'ADMIN';
+const isGlobalAdminRole = (rol?: string) => String(rol || '').toUpperCase() === 'SUPERADMIN';
 
 const canAccessOrderBranch = (req: AuthenticatedRequest, orderSucursalId?: number | null) => {
   if (isGlobalAdminRole(req.user?.rol) || !req.user?.sucursalId) return true;
@@ -378,7 +378,7 @@ export async function getCompras(req: AuthenticatedRequest, res: Response): Prom
         sucursalDestino: c.sucursalDestino,
         compradorId: c.compradorId || 1,
         compradorNombre: c.compradorNombre,
-        fecha: new Date(c.fecha).toLocaleString('es-PE'),
+        fecha: new Date(c.fecha).toLocaleString('es-PE', { timeZone: 'America/Lima' }),
         items: itemsMap.get(c.id) || [],
         subtotal: sub,
         igv: igv,
@@ -1134,7 +1134,7 @@ export async function aprobarCompra(req: AuthenticatedRequest, res: Response): P
 
     const approverName = req.user?.nombre || req.user?.username || 'Administración';
     const cleanObs = rawObs.replace(/^\[PEDIDO_SOLICITADO\]\s*/i, '').trim();
-    const newObs = `[PEDIDO_APROBADO] [Aprobado por: ${approverName} - ${new Date().toLocaleString('es-PE')}] ${cleanObs}`;
+    const newObs = `[PEDIDO_APROBADO] [Aprobado por: ${approverName} - ${new Date().toLocaleString('es-PE', { timeZone: 'America/Lima' })}] ${cleanObs}`;
 
     await connection.query(
       'UPDATE compras SET observaciones = ?, updated_at = NOW() WHERE id = ?',

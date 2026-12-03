@@ -223,7 +223,7 @@ export async function getOrdenes(req: Request, res: Response): Promise<void> {
           if (!bitacorasMap.has(b.orden_id)) bitacorasMap.set(b.orden_id, []);
           bitacorasMap.get(b.orden_id)!.push({
             id: `b-${b.id}`,
-            fecha: new Date(b.fecha).toLocaleString('es-PE', { hour12: false }),
+            fecha: new Date(b.fecha).toLocaleString('es-PE', { timeZone: 'America/Lima', hour12: false }),
             autorNombre: b.autorNombre || 'Taller',
             autorRol: b.autorRol || 'TECNICO',
             titulo: b.titulo || 'Avance',
@@ -256,7 +256,7 @@ export async function getOrdenes(req: Request, res: Response): Promise<void> {
       const bitacoraFinal = dbBitacora.length > 0 ? dbBitacora : [
         {
           id: `b-${r.id}-init`,
-          fecha: new Date(r.fechaIngreso).toLocaleString('es-PE', { hour12: false }),
+          fecha: new Date(r.fechaIngreso).toLocaleString('es-PE', { timeZone: 'America/Lima', hour12: false }),
           autorNombre: r.recepcionadoPorNombre || 'Recepción',
           autorRol: 'RECEPCION',
           titulo: 'Ingreso al Taller',
@@ -289,9 +289,9 @@ export async function getOrdenes(req: Request, res: Response): Promise<void> {
         tecnicoNombre: r.tecnicoNombre || 'Especialista Asignado',
         recepcionadoPorId: r.recepcionadoPorId || 1,
         recepcionadoPorNombre: r.recepcionadoPorNombre || 'Recepción',
-        fechaIngreso: new Date(r.fechaIngreso).toLocaleString('es-PE', { hour12: false }),
+        fechaIngreso: new Date(r.fechaIngreso).toLocaleString('es-PE', { timeZone: 'America/Lima', hour12: false }),
         fechaEstimadaEntrega: r.fechaEstimadaEntrega
-          ? new Date(r.fechaEstimadaEntrega).toLocaleDateString('es-PE')
+          ? new Date(r.fechaEstimadaEntrega).toLocaleDateString('es-PE', { timeZone: 'America/Lima' })
           : 'En 24 a 48 horas hábiles',
         estado: (ESTADO_INV_MAP[r.estadoOrdenId] || 'RECEPCIONADO') as any,
         repuestos,
@@ -857,7 +857,7 @@ export async function sendTicketEmail(req: AuthenticatedRequest, res: Response):
       clienteDocumento,
       clienteTelefono,
       codigoOrden,
-      fechaIngreso: fechaIngreso || new Date().toLocaleString('es-PE'),
+      fechaIngreso: fechaIngreso || new Date().toLocaleString('es-PE', { timeZone: 'America/Lima' }),
       tipoEquipo: tipoEquipo || 'Dispositivo / Equipo',
       marca: marca || 'EQUIPO',
       modelo: modelo || 'Estándar',
@@ -1016,7 +1016,7 @@ export async function getTrackingPublico(req: Request, res: Response): Promise<v
       );
       bitacoraFinal = bitacoraRows.map((b) => ({
         id: `b-${b.id}`,
-        fecha: new Date(b.fecha).toLocaleString('es-PE', { hour12: false }),
+        fecha: new Date(b.fecha).toLocaleString('es-PE', { timeZone: 'America/Lima', hour12: false }),
         autorNombre: b.autorNombre || 'Taller',
         autorRol: b.autorRol || 'TECNICO',
         titulo: b.titulo || 'Avance',
@@ -1031,7 +1031,7 @@ export async function getTrackingPublico(req: Request, res: Response): Promise<v
       bitacoraFinal = [
         {
           id: `b-${r.id}-curr`,
-          fecha: new Date(r.fechaIngreso).toLocaleString('es-PE', { hour12: false }),
+          fecha: new Date(r.fechaIngreso).toLocaleString('es-PE', { timeZone: 'America/Lima', hour12: false }),
           autorNombre: r.recepcionadoPorNombre || 'Soporte Técnico',
           autorRol: 'SISTEMA',
           titulo: estadoKey === 'PRESUPUESTADO' ? '📋 Presupuesto Elaborado para Aprobación' : `Estado: ${r.estadoNombre}`,
@@ -1063,9 +1063,9 @@ export async function getTrackingPublico(req: Request, res: Response): Promise<v
       tecnicoNombre: r.tecnicoNombre || 'Especialista Asignado',
       recepcionadoPorId: r.recepcionadoPorId || 1,
       recepcionadoPorNombre: r.recepcionadoPorNombre || 'Recepción',
-      fechaIngreso: new Date(r.fechaIngreso).toLocaleString('es-PE', { hour12: false }),
+      fechaIngreso: new Date(r.fechaIngreso).toLocaleString('es-PE', { timeZone: 'America/Lima', hour12: false }),
       fechaEstimadaEntrega: r.fechaEstimadaEntrega
-        ? new Date(r.fechaEstimadaEntrega).toLocaleDateString('es-PE')
+        ? new Date(r.fechaEstimadaEntrega).toLocaleDateString('es-PE', { timeZone: 'America/Lima' })
         : 'En 24 a 48 horas hábiles',
       estado: estadoKey,
       repuestos,

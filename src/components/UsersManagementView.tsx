@@ -48,6 +48,7 @@ import { companyService } from '../services/company.service';
 import { consultaService } from '../services/consulta.service';
 
 interface UsersManagementViewProps {
+  currentUser?: Usuario;
   usuarios: Usuario[];
   sucursales?: Sucursal[];
   onSaveUsuario: (u: Usuario) => void;
@@ -95,6 +96,7 @@ const ICON_MAP: Record<string, React.ReactNode> = {
 };
 
 export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
+  currentUser,
   usuarios: initialUsuarios,
   sucursales: propSucursales,
   onSaveUsuario,
@@ -313,7 +315,15 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
       roles.find((r) => r.codigo === 'SECRETARIA' && r.estado !== 'INACTIVO') ||
       roles.find((r) => r.codigo !== 'SUPERADMIN' && r.estado !== 'INACTIVO') ||
       roles[0];
+    const isLockedBranch = Boolean(
+      currentUser &&
+      String(currentUser.rol || '').toUpperCase() !== 'SUPERADMIN' &&
+      currentUser.sucursalId
+    );
     const defaultSucursal = sucursalesList.find(s => s.esPrincipal) || sucursalesList[0];
+    const initialSucursalId = isLockedBranch
+      ? Number(currentUser!.sucursalId)
+      : (defaultSucursal ? defaultSucursal.id : null);
     const usernameAuto = generarUsernameMG();
     setUserForm({
       username: usernameAuto,
@@ -324,7 +334,7 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
       tipoDocumento: 'DNI',
       numeroDocumento: '',
       rol: defaultRol ? defaultRol.codigo : 'SECRETARIA',
-      sucursalId: defaultSucursal ? defaultSucursal.id : null,
+      sucursalId: initialSucursalId,
       estado: 'ACTIVO',
       fechaVigencia: '',
       modulosPermitidos: normalizeModuleIds(defaultRol?.modulosPredeterminados || ['ventas']),
@@ -1117,6 +1127,7 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                               const d = new Date(u.ultimoAcceso);
                               if (!isNaN(d.getTime())) {
                                 return d.toLocaleString('es-PE', {
+                                  timeZone: 'America/Lima',
                                   day: '2-digit',
                                   month: '2-digit',
                                   year: 'numeric',
@@ -1478,21 +1489,43 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                       <Store className="w-3.5 h-3.5 text-[#00346F]" />
                       <span>Sucursal de Trabajo *</span>
                     </label>
-                    <select
-                      value={userForm.sucursalId ?? ''}
-                      onChange={(e) => setUserForm({ ...userForm, sucursalId: e.target.value ? Number(e.target.value) : null })}
-                      className="w-full p-2 bg-white border border-slate-300 rounded-lg font-bold text-slate-800 focus:outline-none focus:border-[#00346F]"
-                      required
-                    >
-                      <option value="" disabled>Seleccione una sucursal...</option>
-                      {sucursalesList
-                        .filter((s) => s.estado === 'ACTIVO')
-                        .map((s) => (
-                          <option key={s.id} value={s.id}>
-                            {s.nombre} {s.esPrincipal ? '⭐ (Sede Principal)' : ''}
-                          </option>
-                        ))}
-                    </select>
+                    {(() => {
+                      const isBranchLocked = Boolean(
+                        currentUser &&
+                        String(currentUser.rol || '').toUpperCase() !== 'SUPERADMIN' &&
+                        currentUser.sucursalId
+                      );
+                      const effectiveSucId = isBranchLocked
+                        ? Number(currentUser!.sucursalId)
+                        : userForm.sucursalId;
+                      return (
+                        <>
+                          <select
+                            value={effectiveSucId ?? ''}
+                            disabled={isBranchLocked}
+                            onChange={(e) => setUserForm({ ...userForm, sucursalId: e.target.value ? Number(e.target.value) : null })}
+                            className={`w-full p-2 border border-slate-300 rounded-lg font-bold text-slate-800 focus:outline-none focus:border-[#00346F] ${
+                              isBranchLocked ? 'bg-slate-100 cursor-not-allowed text-slate-600' : 'bg-white'
+                            }`}
+                            required
+                          >
+                            <option value="" disabled>Seleccione una sucursal...</option>
+                            {sucursalesList
+                              .filter((s) => s.estado === 'ACTIVO')
+                              .map((s) => (
+                                <option key={s.id} value={s.id}>
+                                  {s.nombre} {s.esPrincipal ? '⭐ (Sede Principal)' : ''}
+                                </option>
+                              ))}
+                          </select>
+                          {isBranchLocked && (
+                            <p className="mt-1 text-[10px] text-slate-500">
+                              Como Administrador de sede, los usuarios creados pertenecen a tu sede asignada.
+                            </p>
+                          )}
+                        </>
+                      );
+                    })()}
                   </div>
 
                   {editingUser && (

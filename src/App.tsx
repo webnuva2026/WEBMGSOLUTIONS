@@ -151,9 +151,9 @@ export function App() {
   const [updateAvailable, setUpdateAvailable] = useState(false);
 
   const loadDatabaseData = (sedeFilter?: number | null) => {
-    const isAdminUser = currentUser?.rol === 'SUPERADMIN' || currentUser?.rol === 'ADMIN';
+    const isGlobalSuperAdmin = currentUser?.rol === 'SUPERADMIN';
     const effectiveSedeFilter =
-      currentUser && !isAdminUser && currentUser.sucursalId
+      currentUser && !isGlobalSuperAdmin && currentUser.sucursalId
         ? currentUser.sucursalId
         : sedeFilter !== undefined
           ? sedeFilter
@@ -577,9 +577,10 @@ export function App() {
   // Handlers
   const handleLoginSuccess = (user: Usuario) => {
     setCurrentUser(user);
-    const isAdminUser = user.rol === 'ADMIN' || user.rol === 'SUPERADMIN';
-    const initialSede = isAdminUser ? selectedSedeId : user.sucursalId ?? null;
-    if (!isAdminUser) {
+    const isGlobalSuperAdmin = user.rol === 'SUPERADMIN';
+    const isAdminUser = user.rol === 'ADMIN' || user.rol === 'ADMINISTRADOR' || user.rol === 'SUPERADMIN';
+    const initialSede = isGlobalSuperAdmin ? selectedSedeId : user.sucursalId ?? null;
+    if (!isGlobalSuperAdmin) {
       handleSelectSede(user.sucursalId ?? null);
     }
     loadDatabaseData(initialSede);
@@ -618,7 +619,7 @@ export function App() {
             : rol === 'ALMACEN'
               ? 'panel-almacen'
               : 'ventas';
-      const isAdminUser = rol === 'ADMIN' || rol === 'SUPERADMIN';
+      const isAdminUser = rol === 'ADMIN' || rol === 'ADMINISTRADOR' || rol === 'SUPERADMIN';
       const normalized = normalizeModuleIds(updatedUser.modulosPermitidos);
       const fallbackView = normalized[0] || 'ventas';
       setActiveView(isAdminUser || hasModuleAccess(updatedUser.modulosPermitidos, preferredView) ? preferredView : fallbackView);
@@ -1290,7 +1291,13 @@ export function App() {
             <CatalogMasterView
               initialTab={activeView === 'marcas' ? 'marcas' : 'categorias'}
               onShowToast={showToast}
-              readOnly={currentUser.rol !== 'ADMIN' && currentUser.rol !== 'SUPERADMIN' && currentUser.rol !== 'ALMACEN'}
+              readOnly={
+                currentUser.rol !== 'ADMIN' &&
+                currentUser.rol !== 'ADMINISTRADOR' &&
+                currentUser.rol !== 'SUPERADMIN' &&
+                currentUser.rol !== 'ALMACEN' &&
+                !hasModuleAccess(currentUser.modulosPermitidos, 'catalogo')
+              }
               setActiveView={setActiveView}
             />
           )}
@@ -1346,6 +1353,7 @@ export function App() {
               currentUser.rol === 'ADMIN' ||
               hasModuleAccess(currentUser.modulosPermitidos, 'usuarios')) && (
               <UsersManagementView
+                currentUser={currentUser}
                 usuarios={usuarios}
                 sucursales={sucursalesActivas}
                 onSaveUsuario={handleSaveUsuario}
