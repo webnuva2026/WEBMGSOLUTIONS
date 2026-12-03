@@ -62,7 +62,6 @@ export const SideNavBar: React.FC<SideNavBarProps> = ({
     catalogo: { label: 'Catálogo de Productos', icon: <Layers className="w-5 h-5 shrink-0" strokeWidth={1.75} /> },
     categorias: { label: 'Catálogo de Productos', icon: <Layers className="w-5 h-5 shrink-0" strokeWidth={1.75} /> },
     marcas: { label: 'Catálogo de Productos', icon: <Layers className="w-5 h-5 shrink-0" strokeWidth={1.75} /> },
-    'repuestos-catalogo': { label: 'Catálogo de Repuestos', icon: <Cpu className="w-5 h-5 shrink-0" strokeWidth={1.75} /> },
     usuarios: { label: 'Usuarios & Permisos', icon: <ShieldCheck className="w-5 h-5 shrink-0" strokeWidth={1.75} /> },
     'config-empresa': { label: 'Sucursales', icon: <Store className="w-5 h-5 shrink-0" strokeWidth={1.75} /> },
     sucursales: { label: 'Sucursales', icon: <Store className="w-5 h-5 shrink-0" strokeWidth={1.75} /> },
@@ -86,10 +85,10 @@ export const SideNavBar: React.FC<SideNavBarProps> = ({
       viewId === 'config-empresa'
         ? 'sucursales'
         : viewId === 'categorias' || viewId === 'marcas'
-        ? 'catalogo'
-        : viewId === 'productos'
-        ? 'panel-almacen'
-        : viewId;
+          ? 'catalogo'
+          : viewId === 'productos'
+            ? 'panel-almacen'
+            : viewId;
     const info = moduleLabels[effectiveId] || { label: effectiveId, icon: <Package className="w-5 h-5 shrink-0" strokeWidth={1.75} /> };
     const isActive =
       activeView === effectiveId ||
@@ -102,11 +101,10 @@ export const SideNavBar: React.FC<SideNavBarProps> = ({
         key={effectiveId}
         type="button"
         onClick={() => handleNavClick(effectiveId)}
-        className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl transition-all text-left font-sans text-[13px] leading-tight font-medium tracking-normal cursor-pointer border ${
-          isActive
+        className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl transition-all text-left font-sans text-[13px] leading-tight font-medium tracking-normal cursor-pointer border ${isActive
             ? 'bg-gradient-to-r from-[#1356B8] to-[#0D469B] text-white border-blue-400/40 shadow-[0_2px_10px_rgba(19,86,184,0.45)]'
             : 'text-slate-200/90 border-transparent hover:bg-white/10 hover:text-white'
-        }`}
+          }`}
       >
         {info.icon}
         <span className="truncate">{info.label}</span>
@@ -118,8 +116,9 @@ export const SideNavBar: React.FC<SideNavBarProps> = ({
   // para trabajar en orden e ir activándolos uno por uno conforme se desarrolle su backend.
   // IMPORTANTE: NO están borrados; para reactivar cualquiera simplemente remuévalo de esta lista.
   const MODULOS_TEMPORALMENTE_OCULTOS: string[] = [
-    'caja',            // Caja & Finanzas
-    'equipos',         // Equipos de Clientes
+    'caja',                // Caja & Finanzas
+    'equipos',             // Equipos de Clientes
+    'repuestos-catalogo',  // Eliminado definitivamente
   ];
 
 
@@ -139,7 +138,6 @@ export const SideNavBar: React.FC<SideNavBarProps> = ({
         'clientes',
         'movimientos',
         'catalogo',
-        'repuestos-catalogo',
         'usuarios',
         'sucursales',
       ];
@@ -152,9 +150,6 @@ export const SideNavBar: React.FC<SideNavBarProps> = ({
         if (m === 'productos') return 'panel-almacen';
         return m;
       });
-      if (currentUser.rol === 'TECNICO' && !mapped.includes('repuestos-catalogo')) {
-        mapped.push('repuestos-catalogo');
-      }
       list = Array.from<string>(new Set(mapped));
     }
 
@@ -176,9 +171,8 @@ export const SideNavBar: React.FC<SideNavBarProps> = ({
 
       {/* Sidebar Container */}
       <aside
-        className={`fixed top-0 md:top-16 bottom-0 left-0 w-[260px] bg-gradient-to-b from-[#071A3C] to-[#04122B] text-white z-50 md:z-40 flex flex-col border-r border-blue-950/60 shadow-2xl transition-transform duration-300 md:translate-x-0 font-sans ${
-          isOpenMobile ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
-        }`}
+        className={`fixed top-0 md:top-16 bottom-0 left-0 w-[260px] bg-gradient-to-b from-[#071A3C] to-[#04122B] text-white z-50 md:z-40 flex flex-col border-r border-blue-950/60 shadow-2xl transition-transform duration-300 md:translate-x-0 font-sans ${isOpenMobile ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
+          }`}
       >
         {/* Mobile-only Company Header (desktop brand is in TopNavBar) */}
         <div className="md:hidden p-5 border-b border-blue-900/40 flex flex-col items-center justify-center text-center relative">

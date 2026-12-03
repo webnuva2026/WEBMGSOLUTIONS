@@ -14,7 +14,6 @@ export const ALL_MODULES = [
   'compras',
   'movimientos',
   'catalogo',
-  'repuestos-catalogo',
   'usuarios',
   'sucursales',
 ];
@@ -25,6 +24,7 @@ const LEGACY_MODULE_MAP: Record<string, string | null> = {
   categorias: 'catalogo',
   marcas: 'catalogo',
   'config-empresa': 'sucursales',
+  'repuestos-catalogo': null,
   caja: null,
   equipos: null,
 };
@@ -51,18 +51,15 @@ function normalizeRoleModuleList(raw: unknown, rolCodigo: string): string[] {
       normalized.add(mapped);
     }
   }
-  if (rolCodigo === 'TECNICO') {
-    normalized.add('repuestos-catalogo');
-  }
   return Array.from(normalized);
 }
 
 /**
  * Normaliza una sola vez los códigos de módulos en `roles.modulos_predeterminados`
- * para alinearlos con los 11 módulos activos del sistema.
+ * para alinearlos con los módulos activos del sistema.
  */
 export async function normalizeRolesModules(): Promise<void> {
-  const SEED_KEY = 'roles_modules_v2_2026_11';
+  const SEED_KEY = 'roles_modules_v3_2026_12';
   try {
     await pool.query(`
       CREATE TABLE IF NOT EXISTS _catalog_seeds (

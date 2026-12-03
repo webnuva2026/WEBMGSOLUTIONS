@@ -50,7 +50,6 @@ import { ClientsManagementView } from './components/ClientsManagementView';
 import { CategoriesView } from './components/CategoriesView';
 import { BrandsView } from './components/BrandsView';
 import { CatalogMasterView } from './components/CatalogMasterView';
-import { WorkshopPartsCatalogView } from './components/WorkshopPartsCatalogView';
 import { ToastContainer, ToastMessage } from './components/Toast';
 import { SessionTimeoutGuard } from './components/SessionTimeoutGuard';
 import { ServiceTrackingView } from './components/ServiceTrackingView';
@@ -1094,7 +1093,6 @@ export function App() {
     catalogo: 'Catálogo de Productos',
     categorias: 'Catálogo de Productos',
     marcas: 'Catálogo de Productos',
-    'repuestos-catalogo': 'Catálogo de Repuestos',
     usuarios: 'Usuarios & Permisos',
     sucursales: 'Sucursales',
     'config-empresa': 'Sucursales',
@@ -1298,15 +1296,6 @@ export function App() {
                 currentUser.rol !== 'ALMACEN' &&
                 !hasModuleAccess(currentUser.modulosPermitidos, 'catalogo')
               }
-              setActiveView={setActiveView}
-            />
-          )}
-
-          {activeView === 'repuestos-catalogo' && (
-            <WorkshopPartsCatalogView
-              currentUser={currentUser}
-              onShowToast={showToast}
-              onNavigateToPedidos={() => setActiveView('compras')}
               setActiveView={setActiveView}
             />
           )}

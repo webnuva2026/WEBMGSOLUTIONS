@@ -29,7 +29,6 @@ export const MODULOS_DISPONIBLES: ModuloSistemaDef[] = [
   { id: 'compras', nombre: 'Pedidos & Proveedores', descripcion: 'Emisión de órdenes de compra a proveedores y directorio', icono: 'Truck', categoria: 'Almacén' },
   { id: 'movimientos', nombre: 'Movimientos entre sedes', descripcion: 'Traslados y control de inventario entre sedes', icono: 'ArrowLeftRight', categoria: 'Almacén' },
   { id: 'catalogo', nombre: 'Catálogo de Productos', descripcion: 'Categorías, marcas, modelos y productos maestros', icono: 'Layers', categoria: 'Almacén' },
-  { id: 'repuestos-catalogo', nombre: 'Catálogo de Repuestos', descripcion: 'Catálogo maestro de repuestos y compatibilidades', icono: 'Cpu', categoria: 'Almacén' },
   { id: 'usuarios', nombre: 'Usuarios & Permisos', descripcion: 'Usuarios, roles y asignación de permisos a paneles', icono: 'ShieldCheck', categoria: 'Administración' },
   { id: 'sucursales', nombre: 'Sucursales & Empresa', descripcion: 'Datos de empresa, sedes y almacenes secundarios', icono: 'Network', categoria: 'Administración' },
 ];
@@ -41,6 +40,7 @@ const LEGACY_MODULE_ALIAS: Record<string, string | null> = {
   categorias: 'catalogo',
   marcas: 'catalogo',
   'config-empresa': 'sucursales',
+  'repuestos-catalogo': null,
   caja: null,
   equipos: null,
 };
