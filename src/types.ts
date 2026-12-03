@@ -28,7 +28,7 @@ export const MODULOS_DISPONIBLES: ModuloSistemaDef[] = [
   { id: 'panel-almacen', nombre: 'Almacén & Recepción', descripcion: 'Control de inventario, verificación física de pedidos y series', icono: 'Package', categoria: 'Almacén' },
   { id: 'compras', nombre: 'Pedidos & Proveedores', descripcion: 'Emisión de órdenes de compra a proveedores y directorio', icono: 'Truck', categoria: 'Almacén' },
   { id: 'movimientos', nombre: 'Movimientos entre sedes', descripcion: 'Traslados y control de inventario entre sedes', icono: 'ArrowLeftRight', categoria: 'Almacén' },
-  { id: 'catalogo', nombre: 'Catálogo de Productos', descripcion: 'Categorías, marcas, modelos y productos maestros', icono: 'Layers', categoria: 'Almacén' },
+  { id: 'catalogo', nombre: 'Catálogo Maestro', descripcion: 'Categorías, marcas, modelos, equipos y repuestos', icono: 'Layers', categoria: 'Almacén' },
   { id: 'usuarios', nombre: 'Usuarios & Permisos', descripcion: 'Usuarios, roles y asignación de permisos a paneles', icono: 'ShieldCheck', categoria: 'Administración' },
   { id: 'sucursales', nombre: 'Sucursales & Empresa', descripcion: 'Datos de empresa, sedes y almacenes secundarios', icono: 'Network', categoria: 'Administración' },
 ];

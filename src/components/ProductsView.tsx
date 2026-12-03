@@ -213,24 +213,24 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
       {/* Page Header & Actions matching Screenshot */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
         <div>
-          <h1 className="text-2xl font-bold text-[#0B1C30] tracking-tight">Catálogo de Productos</h1>
+          <h1 className="text-2xl font-bold text-[#0B1C30] tracking-tight">Catálogo Maestro</h1>
           <p className="text-slate-500 text-xs mt-0.5">Gestione el inventario y servicios de la empresa.</p>
         </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
-        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
-          <p className="text-[11px] font-semibold text-slate-500">Productos registrados</p>
-          <p className="mt-1 text-2xl font-bold text-[#00346F]">{productos.length}</p>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
+          <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
+            <p className="text-[11px] font-semibold text-slate-500">Productos registrados</p>
+            <p className="mt-1 text-2xl font-bold text-[#00346F]">{productos.length}</p>
+          </div>
+          <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
+            <p className="text-[11px] font-semibold text-slate-500">Sedes con inventario</p>
+            <p className="mt-1 text-2xl font-bold text-[#00346F]">{sucursales.length}</p>
+          </div>
+          <div className="bg-amber-50 rounded-xl border border-amber-200 p-4 shadow-xs">
+            <p className="text-[11px] font-semibold text-amber-700">Stock bajo</p>
+            <p className="mt-1 text-2xl font-bold text-amber-800">{stockBajo}</p>
+          </div>
         </div>
-        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs">
-          <p className="text-[11px] font-semibold text-slate-500">Sedes con inventario</p>
-          <p className="mt-1 text-2xl font-bold text-[#00346F]">{sucursales.length}</p>
-        </div>
-        <div className="bg-amber-50 rounded-xl border border-amber-200 p-4 shadow-xs">
-          <p className="text-[11px] font-semibold text-amber-700">Stock bajo</p>
-          <p className="mt-1 text-2xl font-bold text-amber-800">{stockBajo}</p>
-        </div>
-      </div>
         <div className="w-full md:w-52">
           <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
             Sede
@@ -380,9 +380,8 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                 paginated.map((prod, idx) => (
                   <tr
                     key={prod.id}
-                    className={`transition-colors group hover:bg-[#F1F5F9] ${
-                      idx % 2 === 1 ? 'bg-[#F8FAFC]' : 'bg-white'
-                    }`}
+                    className={`transition-colors group hover:bg-[#F1F5F9] ${idx % 2 === 1 ? 'bg-[#F8FAFC]' : 'bg-white'
+                      }`}
                   >
                     <td className="py-3 px-4 font-mono text-slate-500">{prod.codigoBarra}</td>
                     <td className="py-3 px-4 font-bold text-[#00346F]">{prod.codigo}</td>
@@ -417,17 +416,15 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                           onToggleStatus(prod.id);
                           onShowToast(
                             'Estado cambiado',
-                            `Producto '${prod.nombre}' ahora está ${
-                              prod.estado === 'ACTIVO' ? 'INACTIVO' : 'ACTIVO'
+                            `Producto '${prod.nombre}' ahora está ${prod.estado === 'ACTIVO' ? 'INACTIVO' : 'ACTIVO'
                             }.`,
                             'info'
                           );
                         }}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold transition-transform ${readOnly ? 'cursor-default' : 'hover:scale-105 cursor-pointer'} ${
-                          prod.estado === 'ACTIVO'
-                            ? 'bg-[#DCFCE7] text-[#166534] hover:bg-green-200'
-                            : 'bg-[#FEE2E2] text-[#991B1B] hover:bg-red-200'
-                        }`}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold transition-transform ${readOnly ? 'cursor-default' : 'hover:scale-105 cursor-pointer'} ${prod.estado === 'ACTIVO'
+                          ? 'bg-[#DCFCE7] text-[#166534] hover:bg-green-200'
+                          : 'bg-[#FEE2E2] text-[#991B1B] hover:bg-red-200'
+                          }`}
                         title="Haga clic para alternar Estado Activo / Inactivo"
                       >
                         {prod.estado === 'ACTIVO' ? (
@@ -445,27 +442,27 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                     </td>
                     <td className="py-3 px-4 text-right">
                       {!readOnly && (
-                      <div className="flex items-center justify-end gap-1.5 opacity-90 group-hover:opacity-100 transition-opacity">
-                        <button
-                          onClick={() => handleOpenEdit(prod)}
-                          className="text-slate-500 hover:text-[#00346F] p-1.5 rounded-lg hover:bg-slate-200 transition-colors"
-                          title="Editar Producto"
-                        >
-                          <Edit2 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          onClick={() => {
-                            if (confirm(`¿Desea cambiar el estado del producto '${prod.nombre}' a INACTIVO?`)) {
-                              onDeleteProducto(prod.id);
-                              onShowToast('Estado actualizado', `El producto '${prod.nombre}' fue deshabilitado.`, 'warning');
-                            }
-                          }}
-                          className="text-slate-500 hover:text-red-600 p-1.5 rounded-lg hover:bg-red-50 transition-colors"
-                          title="Desactivar Producto"
-                        >
-                          <XCircle className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                        <div className="flex items-center justify-end gap-1.5 opacity-90 group-hover:opacity-100 transition-opacity">
+                          <button
+                            onClick={() => handleOpenEdit(prod)}
+                            className="text-slate-500 hover:text-[#00346F] p-1.5 rounded-lg hover:bg-slate-200 transition-colors"
+                            title="Editar Producto"
+                          >
+                            <Edit2 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            onClick={() => {
+                              if (confirm(`¿Desea cambiar el estado del producto '${prod.nombre}' a INACTIVO?`)) {
+                                onDeleteProducto(prod.id);
+                                onShowToast('Estado actualizado', `El producto '${prod.nombre}' fue deshabilitado.`, 'warning');
+                              }
+                            }}
+                            className="text-slate-500 hover:text-red-600 p-1.5 rounded-lg hover:bg-red-50 transition-colors"
+                            title="Desactivar Producto"
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       )}
                     </td>
                   </tr>
@@ -496,9 +493,8 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
               <button
                 key={num}
                 onClick={() => setPage(num)}
-                className={`w-7 h-7 rounded text-xs font-bold transition-all ${
-                  page === num ? 'bg-[#00346F] text-white' : 'hover:bg-slate-200 text-slate-700'
-                }`}
+                className={`w-7 h-7 rounded text-xs font-bold transition-all ${page === num ? 'bg-[#00346F] text-white' : 'hover:bg-slate-200 text-slate-700'
+                  }`}
               >
                 {num}
               </button>
