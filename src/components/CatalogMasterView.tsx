@@ -770,11 +770,11 @@ export const CatalogMasterView: React.FC<CatalogMasterViewProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => handleOpenNewMarca(cat.id)}
-                                  className="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-lg text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-all shadow-2xs"
+                                  className="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-lg text-[10px] font-bold flex items-center gap-1 whitespace-nowrap cursor-pointer transition-all shadow-2xs"
                                   title={`Registrar nueva marca en ${cat.nombre}`}
                                 >
-                                  <Plus className="w-3 h-3" />
-                                  <span>+ Marca</span>
+                                  <Plus className="w-3 h-3 shrink-0" />
+                                  <span>Marca</span>
                                 </button>
                               )}
                               {!readOnly && (
@@ -864,8 +864,8 @@ export const CatalogMasterView: React.FC<CatalogMasterViewProps> = ({
                                                 className="px-2 py-0.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded font-bold text-[10px] flex items-center gap-1 shadow-2xs cursor-pointer"
                                                 title={`Crear nuevo modelo para ${m.nombre}`}
                                               >
-                                                <Plus className="w-3 h-3" />
-                                                <span>+ Modelo</span>
+                                                <Plus className="w-3 h-3 shrink-0" />
+                                                <span>Modelo</span>
                                               </button>
                                             )}
                                             <button
@@ -1072,8 +1072,8 @@ export const CatalogMasterView: React.FC<CatalogMasterViewProps> = ({
                             className="px-2 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-[10px] font-bold flex items-center gap-1 shadow-2xs cursor-pointer"
                             title={`Crear nuevo modelo de ${marca.nombre}`}
                           >
-                            <Plus className="w-3 h-3" />
-                            <span>+ Modelo</span>
+                            <Plus className="w-3 h-3 shrink-0" />
+                            <span>Modelo</span>
                           </button>
                         )}
                         <button
