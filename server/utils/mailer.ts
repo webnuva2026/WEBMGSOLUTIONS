@@ -100,17 +100,23 @@ export async function dispatchEmail(mailOptions: {
 }): Promise<void> {
   const bridgeUrl = getRuntimeMailBridgeUrl();
 
-  // 1. PRIORIDAD 1: Puente HTTPS por Puerto 443 (Google Apps Script Web App) con reintento y validación estricta JSON
-  if (bridgeUrl && bridgeUrl.startsWith('https://')) {
+  // 1. PRIORIDAD 1: Puente HTTPS por Puerto 443 (Google Apps Script Web App)
+  // Usa redirect: 'manual' + GET explícito al Location devuelto por el 302 de Google Apps Script
+  // para evitar bloqueos/timeouts de undici al seguir redirecciones POST -> GET automáticamente.
+  const bridgeUrlsToTry = Array.from(
+    new Set([bridgeUrl, DEFAULT_GOOGLE_MAIL_BRIDGE_URL].filter((u) => u && u.startsWith('https://')))
+  );
+
+  for (const targetBridgeUrl of bridgeUrlsToTry) {
     const MAX_BRIDGE_ATTEMPTS = 2;
     for (let attempt = 1; attempt <= MAX_BRIDGE_ATTEMPTS; attempt++) {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 12000);
+      const timeoutId = setTimeout(() => controller.abort(), 15000);
       try {
-        const response = await fetch(bridgeUrl, {
+        const hop1 = await fetch(targetBridgeUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          redirect: 'follow',
+          redirect: 'manual',
           signal: controller.signal,
           body: JSON.stringify({
             to: mailOptions.to,
@@ -120,10 +126,22 @@ export async function dispatchEmail(mailOptions: {
             fromName: 'MG Solutions Group S.A.C.',
           }),
         });
+
+        let finalRes = hop1;
+        if (hop1.status >= 300 && hop1.status < 400) {
+          const loc = hop1.headers.get('location');
+          if (loc) {
+            finalRes = await fetch(loc, {
+              method: 'GET',
+              redirect: 'follow',
+              signal: controller.signal,
+            });
+          }
+        }
         clearTimeout(timeoutId);
 
-        if (response.ok) {
-          const rawText = await response.text();
+        if (finalRes.ok) {
+          const rawText = await finalRes.text();
           let resData: any = null;
           try {
             resData = JSON.parse(rawText);
@@ -135,12 +153,12 @@ export async function dispatchEmail(mailOptions: {
             return;
           }
           console.warn(
-            `⚠️ HTTPS Bridge respondió HTTP ${response.status} pero sin confirmación JSON success=true (intento ${attempt}/${MAX_BRIDGE_ATTEMPTS}):`,
+            `⚠️ HTTPS Bridge respondió HTTP ${finalRes.status} sin success=true (intento ${attempt}/${MAX_BRIDGE_ATTEMPTS}):`,
             rawText.slice(0, 180)
           );
         } else {
           console.warn(
-            `⚠️ HTTPS Bridge devolvió HTTP ${response.status} (intento ${attempt}/${MAX_BRIDGE_ATTEMPTS})`
+            `⚠️ HTTPS Bridge devolvió HTTP ${finalRes.status} (intento ${attempt}/${MAX_BRIDGE_ATTEMPTS})`
           );
         }
       } catch (bridgeErr: any) {
@@ -151,11 +169,11 @@ export async function dispatchEmail(mailOptions: {
         );
       }
       if (attempt < MAX_BRIDGE_ATTEMPTS) {
-        await new Promise((r) => setTimeout(r, 800));
+        await new Promise((r) => setTimeout(r, 600));
       }
     }
-    console.warn('⚠️ HTTPS Bridge agotó reintentos, pasando a Resend / SMTP IPv4 directo...');
   }
+  console.warn('⚠️ HTTPS Bridge agotó reintentos, pasando a Resend / SMTP IPv4 directo...');
 
   // 2. PRIORIDAD 2: API HTTP Resend (Puerto 443) si existe RESEND_API_KEY
   if (process.env.RESEND_API_KEY) {
