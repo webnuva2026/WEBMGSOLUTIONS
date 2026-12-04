@@ -139,6 +139,24 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
   } | null>(null);
   const [copiedPassword, setCopiedPassword] = useState(false);
 
+  // Modal compacto de Credenciales de Usuario Recién Creado
+  const [createdUserCreds, setCreatedUserCreds] = useState<{
+    nombreCompleto: string;
+    username: string;
+    email: string;
+    rolNombre: string;
+    passwordTemporal: string;
+    emailEnviado: boolean;
+  } | null>(null);
+  const [copiedCredField, setCopiedCredField] = useState<'all' | 'user' | 'pass' | null>(null);
+
+  const handleCopyCredText = (text: string, field: 'all' | 'user' | 'pass') => {
+    navigator.clipboard.writeText(text).then(() => {
+      setCopiedCredField(field);
+      setTimeout(() => setCopiedCredField(null), 2000);
+    });
+  };
+
   // Modal de Renovación de Vigencia / Contrato
   const [renewalModalUser, setRenewalModalUser] = useState<Usuario | null>(null);
   const [renewalNewDate, setRenewalNewDate] = useState<string>('');
@@ -594,13 +612,31 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
             onSaveUsuario(res.usuario as any);
           }
           loadUsers();
-          const claveInfo = (res as any).passwordTemporal
-            ? ` (Clave temporal: ${(res as any).passwordTemporal})`
-            : '';
+
+          const pwdTemp = (res as any).passwordTemporal || userForm.password?.trim() || '';
+          const emailOk = Boolean((res as any).emailEnviado);
+          const createdUsername = res.usuario?.username || userForm.username.trim().toUpperCase();
+          const createdRolNombre =
+            res.usuario?.rolNombre || selectedRoleObj?.nombre || userForm.rol;
+
+          if (pwdTemp) {
+            setCreatedUserCreds({
+              nombreCompleto: userForm.nombreCompleto.trim(),
+              username: createdUsername,
+              email: userForm.email.trim(),
+              rolNombre: createdRolNombre,
+              passwordTemporal: pwdTemp,
+              emailEnviado: emailOk,
+            });
+            setCopiedCredField(null);
+          }
+
           onShowToast(
             '¡Usuario Creado Exitosamente!',
-            `Credenciales enviadas a ${userForm.email.trim()}.${claveInfo}`,
-            'success'
+            emailOk
+              ? `Credenciales enviadas a ${userForm.email.trim()}.`
+              : `Usuario creado. Copia las credenciales desde la ventana en pantalla.`,
+            emailOk ? 'success' : 'warning'
           );
         } else {
           onShowToast('Error', res.message || 'Error creando usuario.', 'error');
@@ -1956,6 +1992,160 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                   Aprobar y Renovar
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ─── MODAL COMPACTO: CREDENCIALES DE USUARIO RECIÉN CREADO ─── */}
+      {createdUserCreds && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 backdrop-blur-xs p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden">
+            <div className="px-5 py-4 bg-gradient-to-r from-[#00346F] to-[#004A99] text-white flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-xl bg-white/15 flex items-center justify-center">
+                  <KeyRound className="w-4 h-4 text-emerald-300" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-black leading-tight">¡Usuario Creado!</h3>
+                  <p className="text-[11px] text-blue-100">Credenciales de acceso inicial</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCreatedUserCreds(null)}
+                className="p-1 text-white/75 hover:text-white rounded-lg cursor-pointer"
+                title="Cerrar"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3.5 text-xs">
+              {/* Estado real del envío de correo */}
+              {createdUserCreds.emailEnviado ? (
+                <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 flex items-start gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  <span className="text-[11px] leading-snug">
+                    Correo enviado correctamente a <strong>{createdUserCreds.email}</strong>. También puedes copiar las credenciales aquí abajo.
+                  </span>
+                </div>
+              ) : (
+                <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <span className="text-[11px] leading-snug">
+                    No se pudo entregar el correo automáticamente a <strong>{createdUserCreds.email}</strong>. Copia y comparte estas credenciales directamente.
+                  </span>
+                </div>
+              )}
+
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2.5">
+                <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                  <span className="font-bold text-slate-800 truncate">{createdUserCreds.nombreCompleto}</span>
+                  <span className="px-2 py-0.5 rounded-full bg-blue-100 text-[#00346F] text-[10px] font-bold shrink-0">
+                    {createdUserCreds.rolNombre}
+                  </span>
+                </div>
+
+                {/* Usuario / Correo */}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <span className="text-[10px] font-bold uppercase text-slate-400 block">Correo / Usuario</span>
+                    <span className="font-mono font-bold text-slate-800 text-xs break-all">
+                      {createdUserCreds.email}
+                    </span>
+                    {createdUserCreds.username && (
+                      <span className="text-[10px] text-slate-500 font-mono block">
+                        @{createdUserCreds.username}
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyCredText(createdUserCreds.email, 'user')}
+                    className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-[#00346F] text-slate-700 hover:text-[#00346F] text-[11px] font-bold flex items-center gap-1 shrink-0 cursor-pointer"
+                  >
+                    {copiedCredField === 'user' ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-600" />
+                        <span className="text-emerald-700">Copiado</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Copiar</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {/* Contraseña temporal */}
+                <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-200">
+                  <div className="min-w-0">
+                    <span className="text-[10px] font-bold uppercase text-slate-400 block">Contraseña Temporal</span>
+                    <span className="font-mono font-black text-base tracking-wider text-[#00346F]">
+                      {createdUserCreds.passwordTemporal}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyCredText(createdUserCreds.passwordTemporal, 'pass')}
+                    className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-[#00346F] text-slate-700 hover:text-[#00346F] text-[11px] font-bold flex items-center gap-1 shrink-0 cursor-pointer"
+                  >
+                    {copiedCredField === 'pass' ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-600" />
+                        <span className="text-emerald-700">Copiado</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Copiar</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <p className="text-[10px] text-slate-500 text-center">
+                Al iniciar sesión por primera vez, el sistema le pedirá crear una contraseña personal.
+              </p>
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const fullMsg = [
+                    `Hola ${createdUserCreds.nombreCompleto}, estas son tus credenciales de acceso a MG Solutions:`,
+                    `🌐 Acceso: ${window.location.origin}`,
+                    `👤 Correo: ${createdUserCreds.email} (Usuario: ${createdUserCreds.username})`,
+                    `🔑 Contraseña temporal: ${createdUserCreds.passwordTemporal}`,
+                    `(Al ingresar por primera vez el sistema te pedirá cambiar tu contraseña).`,
+                  ].join('\n');
+                  handleCopyCredText(fullMsg, 'all');
+                }}
+                className="flex-1 px-3.5 py-2 rounded-xl bg-[#00346F] hover:bg-[#004A99] text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
+              >
+                {copiedCredField === 'all' ? (
+                  <>
+                    <Check className="w-4 h-4 text-emerald-300" />
+                    <span>¡Credenciales Copiadas!</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-4 h-4" />
+                    <span>Copiar Todo (WhatsApp / Correo)</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setCreatedUserCreds(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer"
+              >
+                Cerrar
+              </button>
             </div>
           </div>
         </div>

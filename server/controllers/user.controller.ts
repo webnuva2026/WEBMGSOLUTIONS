@@ -322,25 +322,38 @@ export async function createUser(req: AuthenticatedRequest, res: Response): Prom
       ]
     );
 
-    // Despachar correo de bienvenida formal con credenciales en segundo plano (no bloquea la respuesta HTTP)
+    // Despachar correo de bienvenida formal con credenciales y verificar resultado real
     const frontendUrl = process.env.FRONTEND_URL || 'https://webmgsolutions.onrender.com';
-    sendWelcomeCredentialsEmail({
-      toEmail: email.trim(),
-      nombreCompleto: nombreCompleto.trim(),
-      username: finalUsername,
-      passwordTemporal: rawPassword,
-      rolNombre: rol.nombre,
-      loginUrl: frontendUrl,
-    }).then((emailResult) => {
-      console.log('📧 Correo de bienvenida enviado a', email, emailResult);
-    }).catch((mailErr: any) => {
-      console.error('Error enviando correo de bienvenida en background:', mailErr);
-    });
+    let emailEnviado = false;
+    let emailError: string | undefined;
+    try {
+      const emailResult = await sendWelcomeCredentialsEmail({
+        toEmail: email.trim(),
+        nombreCompleto: nombreCompleto.trim(),
+        username: finalUsername,
+        passwordTemporal: rawPassword,
+        rolNombre: rol.nombre,
+        loginUrl: frontendUrl,
+      });
+      emailEnviado = Boolean(emailResult?.success && !emailResult?.simulated);
+      if (!emailEnviado && emailResult?.error) {
+        emailError = emailResult.error;
+      }
+      console.log('📧 Resultado envío correo de bienvenida a', email, emailResult);
+    } catch (mailErr: any) {
+      emailEnviado = false;
+      emailError = mailErr?.message || 'Error enviando correo de bienvenida';
+      console.error('Error enviando correo de bienvenida:', mailErr);
+    }
 
     res.status(201).json({
       success: true,
-      message: `Usuario '${finalUsername}' creado con éxito y credenciales enviadas a ${email}.`,
+      message: emailEnviado
+        ? `Usuario '${finalUsername}' creado con éxito y credenciales enviadas a ${email}.`
+        : `Usuario '${finalUsername}' creado con éxito. No se pudo entregar el correo automáticamente; copie las credenciales en pantalla.`,
       passwordTemporal: rawPassword,
+      emailEnviado,
+      emailError,
       usuario: {
         id: result.insertId,
         username: finalUsername,

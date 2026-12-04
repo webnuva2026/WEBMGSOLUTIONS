@@ -100,32 +100,61 @@ export async function dispatchEmail(mailOptions: {
 }): Promise<void> {
   const bridgeUrl = getRuntimeMailBridgeUrl();
 
-  // 1. PRIORIDAD 1: Puente HTTPS por Puerto 443 (Google Apps Script Web App)
+  // 1. PRIORIDAD 1: Puente HTTPS por Puerto 443 (Google Apps Script Web App) con reintento y validación estricta JSON
   if (bridgeUrl && bridgeUrl.startsWith('https://')) {
-    try {
-      const response = await fetch(bridgeUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        redirect: 'follow',
-        body: JSON.stringify({
-          to: mailOptions.to,
-          subject: mailOptions.subject,
-          text: mailOptions.text || '',
-          html: mailOptions.html,
-          fromName: 'MG Solutions Group S.A.C.',
-        }),
-      });
-      if (response.ok) {
-        const resData: any = await response.json().catch(() => ({ success: true }));
-        if (resData.success !== false) {
-          console.log(`✅ Correo enviado vía HTTPS Bridge (Puerto 443) a ${mailOptions.to}`);
-          return;
+    const MAX_BRIDGE_ATTEMPTS = 2;
+    for (let attempt = 1; attempt <= MAX_BRIDGE_ATTEMPTS; attempt++) {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 12000);
+      try {
+        const response = await fetch(bridgeUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          redirect: 'follow',
+          signal: controller.signal,
+          body: JSON.stringify({
+            to: mailOptions.to,
+            subject: mailOptions.subject,
+            text: mailOptions.text || '',
+            html: mailOptions.html,
+            fromName: 'MG Solutions Group S.A.C.',
+          }),
+        });
+        clearTimeout(timeoutId);
+
+        if (response.ok) {
+          const rawText = await response.text();
+          let resData: any = null;
+          try {
+            resData = JSON.parse(rawText);
+          } catch {
+            resData = null;
+          }
+          if (resData && resData.success === true) {
+            console.log(`✅ Correo enviado vía HTTPS Bridge (intento ${attempt}) a ${mailOptions.to}`);
+            return;
+          }
+          console.warn(
+            `⚠️ HTTPS Bridge respondió HTTP ${response.status} pero sin confirmación JSON success=true (intento ${attempt}/${MAX_BRIDGE_ATTEMPTS}):`,
+            rawText.slice(0, 180)
+          );
+        } else {
+          console.warn(
+            `⚠️ HTTPS Bridge devolvió HTTP ${response.status} (intento ${attempt}/${MAX_BRIDGE_ATTEMPTS})`
+          );
         }
+      } catch (bridgeErr: any) {
+        clearTimeout(timeoutId);
+        console.warn(
+          `⚠️ Error en HTTPS Bridge (intento ${attempt}/${MAX_BRIDGE_ATTEMPTS}):`,
+          bridgeErr?.message || bridgeErr
+        );
       }
-      console.warn('⚠️ Fallo en HTTPS Bridge, pasando a SMTP IPv4 directo...');
-    } catch (bridgeErr: any) {
-      console.warn('⚠️ Error conectando a HTTPS Bridge, pasando a SMTP IPv4 directo:', bridgeErr?.message);
+      if (attempt < MAX_BRIDGE_ATTEMPTS) {
+        await new Promise((r) => setTimeout(r, 800));
+      }
     }
+    console.warn('⚠️ HTTPS Bridge agotó reintentos, pasando a Resend / SMTP IPv4 directo...');
   }
 
   // 2. PRIORIDAD 2: API HTTP Resend (Puerto 443) si existe RESEND_API_KEY
