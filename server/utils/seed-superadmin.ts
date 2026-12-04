@@ -455,6 +455,78 @@ export async function seedSuperAdmin(): Promise<void> {
         console.warn('⚠️ Error al configurar modelos.requiere_serie:', serieErr);
       }
 
+      // Migración puntual: eliminar usuarios de prueba @MG-985986 (u21316643@utp.edu.pe) y @MG-142668 (u20225340@utp.edu.pe)
+      try {
+        const DEL_UTP_KEY = 'delete_test_users_utp_2026_12_04';
+        await pool.query(`
+          CREATE TABLE IF NOT EXISTS _catalog_seeds (
+            seed_key VARCHAR(100) PRIMARY KEY,
+            applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+          )
+        `);
+        const [delUtpDone] = await pool.query<RowDataPacket[]>(
+          'SELECT seed_key FROM _catalog_seeds WHERE seed_key = ? LIMIT 1',
+          [DEL_UTP_KEY]
+        );
+        if (delUtpDone.length === 0) {
+          const delConn = await pool.getConnection();
+          try {
+            await delConn.query('SET FOREIGN_KEY_CHECKS = 0');
+            const [utpUsers] = await delConn.query<RowDataPacket[]>(
+              `SELECT id, email, username FROM usuarios
+               WHERE LOWER(email) IN ('u21316643@utp.edu.pe', 'u20225340@utp.edu.pe')
+                  OR UPPER(username) IN ('MG-985986', 'MG-142668')`
+            );
+            for (const u of utpUsers) {
+              if (u.id === owner.id) continue;
+              const fkTransfer: [string, string][] = [
+                ['ordenes_servicio', 'tecnico_asignado_id'],
+                ['ordenes_servicio', 'recepcionado_por'],
+                ['orden_bitacora', 'usuario_id'],
+                ['ventas', 'usuario_id'],
+                ['compras', 'usuario_id'],
+                ['compras', 'recibido_por'],
+                ['movimientos_inventario', 'solicitado_por'],
+                ['movimientos_inventario', 'aprobado_por'],
+                ['movimientos_inventario', 'recibido_por'],
+                ['usuarios', 'created_by'],
+              ];
+              for (const [tbl, col] of fkTransfer) {
+                try {
+                  await delConn.query(`UPDATE \`${tbl}\` SET \`${col}\` = ? WHERE \`${col}\` = ?`, [owner.id, u.id]);
+                } catch {}
+              }
+              const childDel: [string, string][] = [
+                ['sesiones_tokens', 'usuario_id'],
+                ['codigos_recuperacion', 'usuario_id'],
+                ['auth_two_factor_challenges', 'usuario_id'],
+                ['usuario_permisos', 'usuario_id'],
+                ['vendedores', 'usuario_id'],
+                ['tecnicos', 'usuario_id'],
+              ];
+              for (const [tbl, col] of childDel) {
+                try {
+                  await delConn.query(`DELETE FROM \`${tbl}\` WHERE \`${col}\` = ?`, [u.id]);
+                } catch {}
+              }
+              await delConn.query('DELETE FROM usuarios WHERE id = ?', [u.id]);
+              console.log(`✅ Usuario ${u.username} (${u.email}) eliminado permanentemente.`);
+            }
+            await delConn.query('SET FOREIGN_KEY_CHECKS = 1');
+            await pool.query('INSERT IGNORE INTO _catalog_seeds (seed_key) VALUES (?)', [DEL_UTP_KEY]);
+          } catch (delErr) {
+            try {
+              await delConn.query('SET FOREIGN_KEY_CHECKS = 1');
+            } catch {}
+            console.warn('⚠️ Error eliminando usuarios UTP de prueba:', delErr);
+          } finally {
+            delConn.release();
+          }
+        }
+      } catch (delOuterErr) {
+        console.warn('⚠️ No se pudo ejecutar bloque delete_test_users_utp_2026_12_04:', delOuterErr);
+      }
+
       console.log(`✅ Super Administrador activo confirmado: ${owner.email} (ID ${owner.id}). Contraseña y 2FA preservados.`);
       return;
     }
