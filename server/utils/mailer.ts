@@ -468,245 +468,34 @@ export async function sendWelcomeCredentialsEmail(params: {
 <html lang="es">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Bienvenido a MG Solutions ERP</title>
-  <style>
-    body {
-      margin: 0;
-      padding: 0;
-      background-color: #F1F5F9;
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-      color: #1E293B;
-      -webkit-font-smoothing: antialiased;
-    }
-    .wrapper {
-      width: 100%;
-      background-color: #F1F5F9;
-      padding: 30px 12px;
-    }
-    .container {
-      max-width: 580px;
-      margin: 0 auto;
-      background: #FFFFFF;
-      border-radius: 12px;
-      overflow: hidden;
-      box-shadow: 0 4px 18px rgba(0, 0, 0, 0.08);
-      border: 1px solid #E2E8F0;
-    }
-    .header {
-      background: linear-gradient(135deg, #002654 0%, #004A99 100%);
-      padding: 32px 28px;
-      text-align: center;
-      color: #FFFFFF;
-    }
-    .badge {
-      display: inline-block;
-      background: rgba(255, 255, 255, 0.18);
-      color: #E2E8F0;
-      font-size: 11px;
-      font-weight: 700;
-      letter-spacing: 1.5px;
-      text-transform: uppercase;
-      padding: 4px 12px;
-      border-radius: 20px;
-      margin-bottom: 12px;
-    }
-    .header h1 {
-      margin: 0;
-      font-size: 24px;
-      font-weight: 800;
-      letter-spacing: 0.5px;
-      color: #FFFFFF;
-    }
-    .header p {
-      margin: 6px 0 0 0;
-      font-size: 13px;
-      color: #CBD5E1;
-      letter-spacing: 0.5px;
-    }
-    .content {
-      padding: 32px 28px;
-    }
-    .salutation {
-      font-size: 16px;
-      font-weight: 700;
-      color: #0F172A;
-      margin-bottom: 14px;
-    }
-    .intro-text {
-      font-size: 14px;
-      line-height: 1.6;
-      color: #475569;
-      margin-bottom: 24px;
-    }
-    .card-credentials {
-      background: #F8FAFC;
-      border: 1px solid #CBD5E1;
-      border-radius: 10px;
-      padding: 20px 22px;
-      margin-bottom: 24px;
-    }
-    .card-header {
-      font-size: 12px;
-      font-weight: 800;
-      color: #002654;
-      text-transform: uppercase;
-      letter-spacing: 1.2px;
-      border-bottom: 1px solid #E2E8F0;
-      padding-bottom: 10px;
-      margin-bottom: 14px;
-    }
-    .field-row {
-      margin-bottom: 12px;
-      display: flex;
-    }
-    .field-label {
-      font-size: 12px;
-      color: #64748B;
-      font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
-      margin-bottom: 4px;
-    }
-    .field-value {
-      font-size: 14px;
-      color: #0F172A;
-      font-weight: 600;
-    }
-    .field-password {
-      font-family: 'Courier New', Courier, monospace;
-      font-size: 16px;
-      font-weight: 800;
-      color: #00346F;
-      background: #E2E8F0;
-      display: inline-block;
-      padding: 4px 10px;
-      border-radius: 6px;
-      letter-spacing: 1px;
-    }
-    .btn-container {
-      text-align: center;
-      margin: 28px 0 24px 0;
-    }
-    .btn-action {
-      background: linear-gradient(135deg, #004A99 0%, #002654 100%);
-      color: #FFFFFF !important;
-      text-decoration: none;
-      font-size: 14px;
-      font-weight: 700;
-      padding: 14px 32px;
-      border-radius: 8px;
-      display: inline-block;
-      box-shadow: 0 4px 12px rgba(0, 42, 84, 0.25);
-    }
-    .notice-box {
-      background: #FFFBEB;
-      border-left: 4px solid #F59E0B;
-      padding: 14px 16px;
-      border-radius: 6px;
-      margin-bottom: 22px;
-    }
-    .notice-title {
-      font-size: 13px;
-      font-weight: 700;
-      color: #B45309;
-      margin-bottom: 4px;
-    }
-    .notice-text {
-      font-size: 12px;
-      line-height: 1.5;
-      color: #92400E;
-      margin: 0;
-    }
-    .security-tips {
-      font-size: 12px;
-      line-height: 1.6;
-      color: #64748B;
-      border-top: 1px solid #F1F5F9;
-      padding-top: 18px;
-    }
-    .security-tips ul {
-      margin: 6px 0 0 0;
-      padding-left: 18px;
-    }
-    .footer {
-      background: #F8FAFC;
-      padding: 20px 24px;
-      text-align: center;
-      font-size: 11px;
-      color: #94A3B8;
-      border-top: 1px solid #E2E8F0;
-      line-height: 1.5;
-    }
-  </style>
+  <title>Alta de cuenta - MG Solutions ERP</title>
 </head>
-<body>
-  <div class="wrapper">
-    <div class="container">
-      <div class="header">
-        <div class="badge">MG SOLUTIONS GROUP S.A.C.</div>
-        <h1>Bienvenido(a) a la Plataforma ERP</h1>
-        <p>Notificación Oficial de Alta de Usuario</p>
+<body style="margin:0;padding:24px;background:#F1F5F9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#1E293B;">
+  <div style="max-width:520px;margin:0 auto;background:#FFFFFF;border-radius:12px;overflow:hidden;border:1px solid #E2E8F0;">
+    <div style="background:#00346F;padding:22px 24px;text-align:center;color:#FFFFFF;">
+      <div style="font-size:18px;font-weight:800;letter-spacing:0.4px;">MG SOLUTIONS GROUP S.A.C.</div>
+      <div style="font-size:12px;color:#CBD5E1;margin-top:4px;">Notificacion de alta de usuario</div>
+    </div>
+    <div style="padding:24px;">
+      <p style="margin:0 0 12px 0;font-size:15px;font-weight:700;color:#0F172A;">Hola ${nombreCompleto},</p>
+      <p style="margin:0 0 18px 0;font-size:13px;line-height:1.6;color:#475569;">
+        Se ha registrado y activado tu cuenta en el sistema interno de MG Solutions. Estos son tus datos iniciales:
+      </p>
+      <div style="background:#F8FAFC;border:1px solid #CBD5E1;border-radius:10px;padding:16px;margin-bottom:18px;">
+        <p style="margin:0 0 8px 0;font-size:13px;"><strong>Usuario:</strong> ${username}</p>
+        <p style="margin:0 0 8px 0;font-size:13px;"><strong>Correo:</strong> ${toEmail}</p>
+        <p style="margin:0 0 8px 0;font-size:13px;"><strong>Rol asignado:</strong> <span style="color:#00346F;font-weight:700;">${rolNombre}</span></p>
+        <p style="margin:0;font-size:13px;"><strong>Clave inicial:</strong> <span style="font-family:monospace;font-size:15px;font-weight:800;background:#E2E8F0;color:#00346F;padding:3px 8px;border-radius:6px;">${passwordTemporal}</span></p>
       </div>
-      <div class="content">
-        <div class="salutation">Estimado(a) ${nombreCompleto},</div>
-        <p class="intro-text">
-          Nos complace informarle que la administración de <strong>MG SOLUTIONS GROUP S.A.C.</strong> ha creado y activado satisfactoriamente su cuenta de usuario en nuestro sistema integral <strong>MG Solutions ERP</strong>.
-        </p>
-
-        <div class="card-credentials">
-          <div class="card-header">🔑 Sus Credenciales de Acceso</div>
-          
-          <table style="width: 100%; border-collapse: collapse;">
-            <tr>
-              <td style="padding: 6px 0; vertical-align: top; width: 40%;">
-                <div class="field-label">Usuario de Acceso:</div>
-                <div class="field-value">${username}</div>
-              </td>
-              <td style="padding: 6px 0; vertical-align: top; width: 60%;">
-                <div class="field-label">Correo Registrado:</div>
-                <div class="field-value">${toEmail}</div>
-              </td>
-            </tr>
-            <tr>
-              <td style="padding: 10px 0 4px 0; vertical-align: top;">
-                <div class="field-label">Rol Asignado:</div>
-                <div class="field-value" style="color: #004A99;">${rolNombre}</div>
-              </td>
-              <td style="padding: 10px 0 4px 0; vertical-align: top;">
-                <div class="field-label">Contraseña Temporal:</div>
-                <div class="field-password">${passwordTemporal}</div>
-              </td>
-            </tr>
-          </table>
-        </div>
-
-        <div class="notice-box">
-          <div class="notice-title">🛡️ Política de Seguridad Obligatoria</div>
-          <p class="notice-text">
-            Por motivos de seguridad informática corporativa, el sistema le solicitará cambiar esta contraseña temporal por una nueva contraseña personal en su <strong>primer inicio de sesión</strong>.
-          </p>
-        </div>
-
-        <div class="btn-container">
-          <a href="${loginUrl}" target="_blank" class="btn-action">
-            Acceder al Sistema ERP &rarr;
-          </a>
-        </div>
-
-        <div class="security-tips">
-          <strong>Recomendaciones de Seguridad:</strong>
-          <ul>
-            <li>No comparta sus credenciales con ninguna persona o colaborador.</li>
-            <li>No ingrese sus datos en computadoras públicas o no autorizadas.</li>
-            <li>Si no reconoce esta solicitud, comuníquese de inmediato con el Administrador del Sistema.</li>
-          </ul>
-        </div>
-      </div>
-      <div class="footer">
-        © ${new Date().getFullYear()} MG SOLUTIONS GROUP S.A.C. • Chiclayo, Lambayeque - Perú<br>
-        Este correo contiene información confidencial y ha sido generado automáticamente por el sistema ERP.
-      </div>
+      <p style="margin:0 0 10px 0;font-size:12px;line-height:1.5;color:#64748B;">
+        Por seguridad, al iniciar sesion por primera vez el sistema te pedira definir tu propia clave personal.
+      </p>
+      <p style="margin:0;font-size:12px;color:#64748B;">
+        Plataforma: ${loginUrl.replace(/^https?:\/\//, '')}
+      </p>
+    </div>
+    <div style="background:#F8FAFC;padding:14px 20px;text-align:center;font-size:11px;color:#94A3B8;border-top:1px solid #E2E8F0;">
+      MG SOLUTIONS GROUP S.A.C. - Chiclayo, Peru
     </div>
   </div>
 </body>
@@ -717,8 +506,8 @@ export async function sendWelcomeCredentialsEmail(params: {
     await sendMailWithRetry({
       from: fromEmail,
       to: toEmail,
-      subject: `🎉 Bienvenido a MG Solutions ERP - Sus Credenciales de Acceso`,
-      text: `Estimado(a) ${nombreCompleto},\n\nSe ha creado su cuenta en MG Solutions ERP.\nUsuario: ${username}\nContraseña Temporal: ${passwordTemporal}\nRol: ${rolNombre}\nAcceso: ${loginUrl}\n\nPor seguridad, deberá cambiar su contraseña en el primer inicio de sesión.`,
+      subject: `Alta de cuenta - MG Solutions ERP (${username})`,
+      text: `Hola ${nombreCompleto},\n\nSe ha registrado tu cuenta en MG Solutions ERP.\nUsuario: ${username}\nCorreo: ${toEmail}\nRol asignado: ${rolNombre}\nClave inicial: ${passwordTemporal}\n\nAl iniciar sesion por primera vez el sistema te pedira cambiar tu clave.`,
       html: htmlContent,
     });
     return { success: true, simulated: false };
