@@ -179,6 +179,8 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
   const [catFiltroCategoria, setCatFiltroCategoria] = useState<number | ''>('');
   const [catFiltroMarca, setCatFiltroMarca] = useState<number | ''>('');
   const [tipoPedidoFiltro, setTipoPedidoFiltro] = useState<'TODOS' | 'VENTA' | 'REPUESTO' | 'MIXTO'>('TODOS');
+  const [repuestoGrupoFiltro, setRepuestoGrupoFiltro] = useState<string>('');
+  const [repuestoMarcaNombreFiltro, setRepuestoMarcaNombreFiltro] = useState<string>('');
   const [catModeloSel, setCatModeloSel] = useState<Modelo | null>(null);
   const [catPrecioVenta, setCatPrecioVenta] = useState<string>('');
   const [catDestino, setCatDestino] = useState<'VENTA' | 'SERVICIO_TALLER' | 'MIXTO'>('VENTA');
@@ -221,17 +223,118 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
     });
   }, [catCategorias, tipoPedidoFiltro]);
 
+  // Opciones del desplegable de Tipo de Repuesto (Impresoras, Laptops, Monitores, Gabinetes, Tintas, etc.)
+  const repuestoGruposOpciones = useMemo(() => {
+    const repCats = catCategorias.filter((c) => Boolean(c.esRepuestoTaller));
+    const grupos: { key: string; label: string; categorias: Categoria[] }[] = [];
+    const byPadre = new Map<number, { nombre: string; cats: Categoria[] }>();
+    const sueltos: Categoria[] = [];
+
+    for (const c of repCats) {
+      if (c.categoriaPadreId) {
+        const pNombre =
+          c.categoriaPadreNombre ||
+          catCategorias.find((p) => p.id === c.categoriaPadreId)?.nombre ||
+          'EQUIPO';
+        if (!byPadre.has(c.categoriaPadreId)) {
+          byPadre.set(c.categoriaPadreId, { nombre: pNombre, cats: [] });
+        }
+        byPadre.get(c.categoriaPadreId)!.cats.push(c);
+      } else {
+        sueltos.push(c);
+      }
+    }
+
+    for (const [padreId, info] of byPadre.entries()) {
+      grupos.push({
+        key: `PADRE:${padreId}`,
+        label: `Repuestos de ${info.nombre} (${info.cats.length} ${info.cats.length === 1 ? 'subcategoría' : 'subcategorías'})`,
+        categorias: info.cats,
+      });
+    }
+
+    for (const s of sueltos) {
+      grupos.push({
+        key: `CAT:${s.id}`,
+        label: s.nombre,
+        categorias: [s],
+      });
+    }
+
+    return grupos;
+  }, [catCategorias]);
+
+  const repuestoGrupoActual = useMemo(
+    () => repuestoGruposOpciones.find((g) => g.key === repuestoGrupoFiltro) || null,
+    [repuestoGruposOpciones, repuestoGrupoFiltro]
+  );
+
+  // Marcas únicas (por nombre) disponibles en el grupo de repuesto elegido
+  const repuestoMarcasDelGrupo = useMemo(() => {
+    if (!repuestoGrupoActual) return [];
+    const catIds = new Set(repuestoGrupoActual.categorias.map((c) => c.id));
+    const marcasEnGrupo = catMarcas.filter((m) => m.categoriaId && catIds.has(m.categoriaId));
+    const mapByNombre = new Map<string, { nombre: string; marcaIds: number[] }>();
+    for (const m of marcasEnGrupo) {
+      const key = m.nombre.trim().toUpperCase();
+      if (!mapByNombre.has(key)) {
+        mapByNombre.set(key, { nombre: m.nombre.trim(), marcaIds: [] });
+      }
+      mapByNombre.get(key)!.marcaIds.push(m.id);
+    }
+    return Array.from(mapByNombre.values()).sort((a, b) => a.nombre.localeCompare(b.nombre));
+  }, [repuestoGrupoActual, catMarcas]);
+
+  // Subcategorías del grupo de repuesto, filtradas por la marca elegida si aplica
+  const repuestoSubcategoriasVisibles = useMemo(() => {
+    if (!repuestoGrupoActual) return [];
+    if (!repuestoMarcaNombreFiltro) return repuestoGrupoActual.categorias;
+    const targetName = repuestoMarcaNombreFiltro.trim().toUpperCase();
+    const catIdsConMarca = new Set(
+      catMarcas
+        .filter((m) => m.nombre.trim().toUpperCase() === targetName && m.categoriaId)
+        .map((m) => m.categoriaId!)
+    );
+    const filtradas = repuestoGrupoActual.categorias.filter((c) => catIdsConMarca.has(c.id));
+    return filtradas.length > 0 ? filtradas : repuestoGrupoActual.categorias;
+  }, [repuestoGrupoActual, repuestoMarcaNombreFiltro, catMarcas]);
+
   const catMarcasFiltradas = useMemo(
     () => catMarcas.filter((m) => !catFiltroCategoria || m.categoriaId === catFiltroCategoria),
     [catMarcas, catFiltroCategoria]
   );
 
   const catModelosFiltrados = useMemo(() => {
+    if (tipoPedidoFiltro === 'REPUESTO') {
+      if (!repuestoGrupoActual) return [];
+      const catIdsAllowed = catFiltroCategoria
+        ? new Set([Number(catFiltroCategoria)])
+        : new Set(repuestoGrupoActual.categorias.map((c) => c.id));
+      const marcasValidas = catMarcas.filter((m) => {
+        if (!m.categoriaId || !catIdsAllowed.has(m.categoriaId)) return false;
+        if (repuestoMarcaNombreFiltro) {
+          return m.nombre.trim().toUpperCase() === repuestoMarcaNombreFiltro.trim().toUpperCase();
+        }
+        return true;
+      });
+      const idsMarcas = new Set(marcasValidas.map((m) => m.id));
+      return catModelos.filter((mo) => idsMarcas.has(mo.marcaId));
+    }
+
     const idsMarcas = new Set(catMarcasFiltradas.map((m) => m.id));
     return catModelos.filter(
       (mo) => idsMarcas.has(mo.marcaId) && (!catFiltroMarca || mo.marcaId === catFiltroMarca)
     );
-  }, [catModelos, catMarcasFiltradas, catFiltroMarca]);
+  }, [
+    tipoPedidoFiltro,
+    repuestoGrupoActual,
+    repuestoMarcaNombreFiltro,
+    catFiltroCategoria,
+    catMarcas,
+    catModelos,
+    catMarcasFiltradas,
+    catFiltroMarca,
+  ]);
 
   const getProductoDeModelo = (modeloId: number) => productos.find((p) => p.modeloId === modeloId);
 
@@ -240,9 +343,14 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
     const existente = getProductoDeModelo(modelo.id);
     const marca = catMarcas.find((m) => m.id === modelo.marcaId);
     const cat = catCategorias.find((c) => c.id === marca?.categoriaId);
-    const nombreCat = (cat?.nombre || '').toUpperCase();
 
-    setCatDestino(nombreCat.includes('REPUESTO') ? 'MIXTO' : 'VENTA');
+    if (cat?.esRepuestoTaller && cat?.esVenta) {
+      setCatDestino('MIXTO');
+    } else if (cat?.esRepuestoTaller) {
+      setCatDestino('SERVICIO_TALLER');
+    } else {
+      setCatDestino('VENTA');
+    }
     setItemCantidad(1);
 
     if (existente) {
@@ -1439,6 +1547,8 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                               setTipoPedidoFiltro(opt.id);
                               setCatFiltroCategoria('');
                               setCatFiltroMarca('');
+                              setRepuestoGrupoFiltro('');
+                              setRepuestoMarcaNombreFiltro('');
                               setCatModeloSel(null);
                               if (opt.destino) setCatDestino(opt.destino);
                             }}
@@ -1458,30 +1568,32 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                   {productSelectionMode === 'catalogo' ? (
                     /* ─── MODO 1: CATÁLOGO MAESTRO JERÁRQUICO EN CASCADA ─── */
                     <div className="rounded-2xl border border-indigo-200 bg-indigo-50/30 p-4 space-y-4">
-                      {/* PASO 1: CATEGORÍA */}
+                      {/* PASO 1: CATEGORÍA (o DESPLEGABLE DE TIPO DE REPUESTO) */}
                       <div>
                         <div className="flex items-center justify-between mb-2">
                           <label className="text-xs font-extrabold text-indigo-950 flex items-center gap-1.5">
                             <span className="flex h-5 w-5 items-center justify-center rounded-full bg-indigo-600 text-[10px] font-black text-white">1</span>
                             {tipoPedidoFiltro === 'REPUESTO'
-                              ? 'Seleccione Categoría de Repuesto:'
+                              ? 'Seleccione Tipo de Repuesto (Equipo / Área):'
                               : tipoPedidoFiltro === 'VENTA'
                               ? 'Seleccione Categoría de Venta Comercial:'
                               : tipoPedidoFiltro === 'MIXTO'
                               ? 'Seleccione Categoría Mixta:'
                               : 'Seleccione Categoría:'}
                           </label>
-                          {catFiltroCategoria && (
+                          {(catFiltroCategoria || repuestoGrupoFiltro) && (
                             <button
                               type="button"
                               onClick={() => {
                                 setCatFiltroCategoria('');
                                 setCatFiltroMarca('');
+                                setRepuestoGrupoFiltro('');
+                                setRepuestoMarcaNombreFiltro('');
                                 setCatModeloSel(null);
                               }}
                               className="text-[10px] font-bold text-indigo-600 hover:underline cursor-pointer"
                             >
-                              Ver todas
+                              Limpiar selección
                             </button>
                           )}
                         </div>
@@ -1490,47 +1602,166 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                             No hay categorías registradas bajo este ámbito operativo.
                           </span>
                         ) : tipoPedidoFiltro === 'REPUESTO' ? (
-                          <div className="space-y-2.5">
-                            {Array.from(
-                              catCategoriasFiltradas.reduce((acc, c) => {
-                                const group = c.categoriaPadreNombre
-                                  ? `Repuestos de ${c.categoriaPadreNombre}`
-                                  : 'Otros Repuestos e Insumos';
-                                if (!acc.has(group)) acc.set(group, []);
-                                acc.get(group)!.push(c);
-                                return acc;
-                              }, new Map<string, Categoria[]>())
-                            ).map(([groupLabel, cats]) => (
-                              <div key={groupLabel} className="space-y-1">
-                                <span className="text-[10px] font-extrabold uppercase tracking-wider text-purple-700 block">
-                                  🔧 {groupLabel}
-                                </span>
-                                <div className="flex flex-wrap gap-1.5">
-                                  {cats.map((c) => {
-                                    const isSel = catFiltroCategoria === c.id;
-                                    return (
+                          <div className="space-y-3">
+                            {/* Desplegable de Tipo de Repuesto */}
+                            <select
+                              value={repuestoGrupoFiltro}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setRepuestoGrupoFiltro(val);
+                                setRepuestoMarcaNombreFiltro('');
+                                setCatFiltroMarca('');
+                                setCatModeloSel(null);
+                                if (val.startsWith('CAT:')) {
+                                  const cid = Number(val.replace('CAT:', ''));
+                                  setCatFiltroCategoria(cid);
+                                  const catObj = catCategorias.find((c) => c.id === cid);
+                                  setCatDestino(catObj?.esVenta ? 'MIXTO' : 'SERVICIO_TALLER');
+                                } else {
+                                  setCatFiltroCategoria('');
+                                  setCatDestino('SERVICIO_TALLER');
+                                }
+                              }}
+                              className="w-full rounded-xl border border-purple-300 bg-white px-3 py-2.5 text-xs font-bold text-slate-800 shadow-2xs focus:border-purple-600 focus:outline-none focus:ring-2 focus:ring-purple-200 cursor-pointer"
+                            >
+                              <option value="">
+                                -- Seleccione tipo de repuesto (Impresora, Laptop, Gabinete, Tintas...) --
+                              </option>
+                              {repuestoGruposOpciones.map((g) => (
+                                <option key={g.key} value={g.key}>
+                                  🔧 {g.label}
+                                </option>
+                              ))}
+                            </select>
+
+                            {/* Paso 2 para Repuestos: Botones de Marcas registradas */}
+                            {repuestoGrupoActual && (
+                              <div className="pt-1 space-y-3">
+                                <div>
+                                  <div className="flex items-center justify-between mb-1.5">
+                                    <label className="text-xs font-extrabold text-purple-950 flex items-center gap-1.5">
+                                      <span className="flex h-5 w-5 items-center justify-center rounded-full bg-purple-700 text-[10px] font-black text-white">2</span>
+                                      Filtrar por Marca registrada:
+                                    </label>
+                                    {repuestoMarcaNombreFiltro && (
                                       <button
-                                        key={c.id}
                                         type="button"
                                         onClick={() => {
-                                          setCatFiltroCategoria(c.id);
-                                          setCatFiltroMarca('');
+                                          setRepuestoMarcaNombreFiltro('');
                                           setCatModeloSel(null);
-                                          setCatDestino(c.esVenta ? 'MIXTO' : 'SERVICIO_TALLER');
                                         }}
-                                        className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${
-                                          isSel
+                                        className="text-[10px] font-bold text-purple-700 hover:underline cursor-pointer"
+                                      >
+                                        Todas las marcas
+                                      </button>
+                                    )}
+                                  </div>
+                                  {repuestoMarcasDelGrupo.length === 0 ? (
+                                    <p className="text-[11px] text-slate-400 italic">
+                                      No hay marcas registradas todavía para este tipo de repuesto.
+                                    </p>
+                                  ) : (
+                                    <div className="flex flex-wrap gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setRepuestoMarcaNombreFiltro('');
+                                          setCatModeloSel(null);
+                                        }}
+                                        className={`rounded-lg px-3 py-1 text-xs font-bold transition-all cursor-pointer ${
+                                          !repuestoMarcaNombreFiltro
                                             ? 'bg-purple-700 text-white shadow-xs'
-                                            : 'border border-purple-200 bg-white text-slate-700 hover:bg-purple-50 hover:border-purple-400'
+                                            : 'border border-purple-200 bg-white text-slate-700 hover:bg-purple-50'
                                         }`}
                                       >
-                                        {c.nombre}
+                                        Todas
                                       </button>
-                                    );
-                                  })}
+                                      {repuestoMarcasDelGrupo.map((m) => {
+                                        const isSel =
+                                          repuestoMarcaNombreFiltro.toUpperCase() === m.nombre.toUpperCase();
+                                        return (
+                                          <button
+                                            key={m.nombre}
+                                            type="button"
+                                            onClick={() => {
+                                              setRepuestoMarcaNombreFiltro(m.nombre);
+                                              setCatModeloSel(null);
+                                            }}
+                                            className={`rounded-lg px-3 py-1 text-xs font-bold transition-all cursor-pointer ${
+                                              isSel
+                                                ? 'bg-purple-700 text-white shadow-xs'
+                                                : 'border border-purple-200 bg-white text-slate-700 hover:bg-purple-50'
+                                            }`}
+                                          >
+                                            {m.nombre}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
                                 </div>
+
+                                {/* Subcategorías / Piezas (aparecen tras elegir el tipo de repuesto y se filtran por marca) */}
+                                {repuestoGrupoActual.categorias.length > 1 && (
+                                  <div>
+                                    <div className="flex items-center justify-between mb-1.5">
+                                      <span className="text-[11px] font-extrabold text-slate-700">
+                                        Subcategoría / Pieza (Opcional):
+                                      </span>
+                                      {catFiltroCategoria && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setCatFiltroCategoria('');
+                                            setCatModeloSel(null);
+                                          }}
+                                          className="text-[10px] font-bold text-purple-700 hover:underline cursor-pointer"
+                                        >
+                                          Todas las piezas
+                                        </button>
+                                      )}
+                                    </div>
+                                    <div className="flex flex-wrap gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setCatFiltroCategoria('');
+                                          setCatModeloSel(null);
+                                        }}
+                                        className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition-all cursor-pointer ${
+                                          !catFiltroCategoria
+                                            ? 'bg-indigo-600 text-white shadow-xs'
+                                            : 'border border-slate-200 bg-white text-slate-700 hover:bg-indigo-50'
+                                        }`}
+                                      >
+                                        Todas las piezas
+                                      </button>
+                                      {repuestoSubcategoriasVisibles.map((c) => {
+                                        const isSel = catFiltroCategoria === c.id;
+                                        return (
+                                          <button
+                                            key={c.id}
+                                            type="button"
+                                            onClick={() => {
+                                              setCatFiltroCategoria(c.id);
+                                              setCatModeloSel(null);
+                                              setCatDestino(c.esVenta ? 'MIXTO' : 'SERVICIO_TALLER');
+                                            }}
+                                            className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition-all cursor-pointer ${
+                                              isSel
+                                                ? 'bg-indigo-600 text-white shadow-xs'
+                                                : 'border border-slate-200 bg-white text-slate-700 hover:bg-indigo-50'
+                                            }`}
+                                          >
+                                            {c.nombre}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+                                )}
                               </div>
-                            ))}
+                            )}
                           </div>
                         ) : (
                           <div className="flex flex-wrap gap-1.5">
@@ -1565,8 +1796,8 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                         )}
                       </div>
 
-                      {/* PASO 2: MARCA */}
-                      {catFiltroCategoria && (
+                      {/* PASO 2: MARCA (para modos distintos a Repuesto, ya que Repuesto tiene su propio Paso 2 arriba) */}
+                      {tipoPedidoFiltro !== 'REPUESTO' && catFiltroCategoria && (
                         <div>
                           <div className="flex items-center justify-between mb-2">
                             <label className="text-xs font-extrabold text-indigo-950 flex items-center gap-1.5">
@@ -1615,7 +1846,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                       )}
 
                       {/* PASO 3: MODELOS DEL CATÁLOGO MAESTRO */}
-                      {catFiltroCategoria && (
+                      {(tipoPedidoFiltro === 'REPUESTO' ? Boolean(repuestoGrupoActual) : Boolean(catFiltroCategoria)) && (
                         <div>
                           <label className="text-xs font-extrabold text-indigo-950 flex items-center gap-1.5 mb-2">
                             <span className="flex h-5 w-5 items-center justify-center rounded-full bg-indigo-600 text-[10px] font-black text-white">3</span>
