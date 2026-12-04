@@ -1245,8 +1245,7 @@ export async function sendSaleReceiptEmail(params: {
         </div>
 
         <p style="font-size: 11px; text-align: center; color: #94A3B8; margin: 0;">
-          Representación impresa de la Boleta/Factura Electrónica.<br>
-          Consulte la validez de su comprobante en <strong>www.sunat.gob.pe</strong>
+          Representación impresa de la Boleta/Factura Electrónica.
         </p>
       </div>
 

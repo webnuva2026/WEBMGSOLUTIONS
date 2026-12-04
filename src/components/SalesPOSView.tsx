@@ -2446,7 +2446,6 @@ export const SalesPOSView: React.FC<SalesPOSViewProps> = ({
                 {/* Footer Notice */}
                 <div className="text-center space-y-1 text-[9px] text-slate-500">
                   <p>Representación impresa de la Boleta/Factura Electrónica.</p>
-                  <p>Consulte su documento en www.sunat.gob.pe</p>
                   <p className="font-bold text-black pt-1">¡GRACIAS POR SU PREFERENCIA!</p>
                 </div>
               </div>
