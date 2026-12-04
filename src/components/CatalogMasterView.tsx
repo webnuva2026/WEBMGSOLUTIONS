@@ -393,32 +393,95 @@ export const CatalogMasterView: React.FC<CatalogMasterViewProps> = ({
   };
 
   // ─── ACCIONES MODELOS ───
-  const handleOpenNewModelo = (preselectedMarcaId?: number) => {
-    setEditingModelo(null);
-    setModeloForm({
-      marcaId: preselectedMarcaId || (marcas.length > 0 ? marcas[0].id : ''),
-      nombre: '',
-      descripcion: '',
-      caracteristicas: [
+  const getTipoEspecificacionesByMarcaId = useCallback(
+    (marcaId: number | ''): 'LAPTOPS' | 'IMPRESORAS' | 'MONITORES' | null => {
+      if (!marcaId) return null;
+      const marca = marcas.find((m) => m.id === Number(marcaId));
+      if (!marca) return null;
+
+      const cat =
+        categorias.find((c) => c.id === marca.categoriaId) ||
+        categorias.find(
+          (c) =>
+            c.nombre.trim().toUpperCase() === (marca.categoriaNombre || '').trim().toUpperCase()
+        );
+
+      // Si la categoría está marcada como repuesto técnico, nunca muestra ficha de especificaciones
+      if (cat?.esRepuestoTaller) return null;
+
+      const rawName = (cat?.nombre || marca.categoriaNombre || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim()
+        .toUpperCase();
+
+      if (/^(LAPTOPS?|NOTEBOOKS?)\b/.test(rawName)) return 'LAPTOPS';
+      if (/^IMPRESORAS?\b/.test(rawName)) return 'IMPRESORAS';
+      if (/^MONITOR(ES)?\b/.test(rawName)) return 'MONITORES';
+
+      return null;
+    },
+    [marcas, categorias]
+  );
+
+  const getDefaultCaracteristicas = (tipo: 'LAPTOPS' | 'IMPRESORAS' | 'MONITORES' | null) => {
+    if (tipo === 'LAPTOPS') {
+      return [
         { atributo: 'Procesador', valor: '' },
         { atributo: 'Memoria RAM', valor: '' },
         { atributo: 'Almacenamiento', valor: '' },
         { atributo: 'Pantalla', valor: '' },
-      ],
+      ];
+    }
+    if (tipo === 'IMPRESORAS') {
+      return [
+        { atributo: 'Tipo', valor: '' },
+        { atributo: 'Funciones', valor: '' },
+        { atributo: 'Conectividad', valor: '' },
+      ];
+    }
+    if (tipo === 'MONITORES') {
+      return [
+        { atributo: 'Pantalla', valor: '' },
+        { atributo: 'Tasa de Refresco', valor: '' },
+        { atributo: 'Tiempo de Respuesta', valor: '' },
+        { atributo: 'Puertos', valor: '' },
+      ];
+    }
+    return [];
+  };
+
+  const tipoSpecsModeloActual = useMemo(
+    () => getTipoEspecificacionesByMarcaId(modeloForm.marcaId),
+    [getTipoEspecificacionesByMarcaId, modeloForm.marcaId]
+  );
+  const mostrarSpecsModelo = tipoSpecsModeloActual !== null;
+
+  const handleOpenNewModelo = (preselectedMarcaId?: number) => {
+    setEditingModelo(null);
+    const targetMarcaId = preselectedMarcaId || (marcas.length > 0 ? marcas[0].id : '');
+    const tipoSpecs = getTipoEspecificacionesByMarcaId(targetMarcaId);
+    setModeloForm({
+      marcaId: targetMarcaId,
+      nombre: '',
+      descripcion: '',
+      caracteristicas: getDefaultCaracteristicas(tipoSpecs),
     });
     setIsModeloModalOpen(true);
   };
 
   const handleOpenEditModelo = (mod: Modelo) => {
     setEditingModelo(mod);
+    const tipoSpecs = getTipoEspecificacionesByMarcaId(mod.marcaId);
     setModeloForm({
       marcaId: mod.marcaId,
       nombre: mod.nombre,
       descripcion: mod.descripcion || '',
-      caracteristicas:
-        mod.caracteristicas && mod.caracteristicas.length > 0
+      caracteristicas: tipoSpecs
+        ? mod.caracteristicas && mod.caracteristicas.length > 0
           ? mod.caracteristicas.map((c) => ({ atributo: c.atributo, valor: c.valor }))
-          : [{ atributo: 'Procesador', valor: '' }],
+          : getDefaultCaracteristicas(tipoSpecs)
+        : [],
     });
     setIsModeloModalOpen(true);
   };
@@ -454,11 +517,14 @@ export const CatalogMasterView: React.FC<CatalogMasterViewProps> = ({
 
     setSavingModelo(true);
     try {
+      const allowsSpecs = getTipoEspecificacionesByMarcaId(modeloForm.marcaId) !== null;
       const payload: CreateModeloData = {
         marcaId: Number(modeloForm.marcaId),
         nombre: modeloForm.nombre.trim(),
         descripcion: modeloForm.descripcion.trim(),
-        caracteristicas: modeloForm.caracteristicas.filter((c) => c.atributo.trim() && c.valor.trim()),
+        caracteristicas: allowsSpecs
+          ? modeloForm.caracteristicas.filter((c) => c.atributo.trim() && c.valor.trim())
+          : [],
       };
 
       if (editingModelo) {
@@ -1516,7 +1582,13 @@ export const CatalogMasterView: React.FC<CatalogMasterViewProps> = ({
               <div className="flex items-center gap-2">
                 <Laptop className="w-4 h-4 text-[#00346F]" />
                 <h3 className="text-sm font-bold text-[#00346F]">
-                  {editingModelo ? 'Editar Modelo & Ficha Técnica' : 'Nuevo Modelo & Ficha Técnica'}
+                  {editingModelo
+                    ? mostrarSpecsModelo
+                      ? 'Editar Modelo & Ficha Técnica'
+                      : 'Editar Modelo'
+                    : mostrarSpecsModelo
+                    ? 'Nuevo Modelo & Ficha Técnica'
+                    : 'Nuevo Modelo'}
                 </h3>
               </div>
               <button onClick={() => setIsModeloModalOpen(false)} className="text-slate-400 hover:text-slate-600">
@@ -1530,7 +1602,22 @@ export const CatalogMasterView: React.FC<CatalogMasterViewProps> = ({
                   <label className="block font-bold text-slate-700 uppercase mb-1">Marca Perteneciente *</label>
                   <select
                     value={modeloForm.marcaId}
-                    onChange={(e) => setModeloForm({ ...modeloForm, marcaId: Number(e.target.value) })}
+                    onChange={(e) => {
+                      const newMarcaId = Number(e.target.value);
+                      const newTipo = getTipoEspecificacionesByMarcaId(newMarcaId);
+                      setModeloForm((prev) => {
+                        const allBlank = prev.caracteristicas.every((c) => !c.valor.trim());
+                        return {
+                          ...prev,
+                          marcaId: newMarcaId,
+                          caracteristicas: !newTipo
+                            ? []
+                            : allBlank
+                            ? getDefaultCaracteristicas(newTipo)
+                            : prev.caracteristicas,
+                        };
+                      });
+                    }}
                     className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-lg font-bold text-slate-800 text-xs focus:outline-none focus:border-[#00346F]"
                     required
                   >
@@ -1550,7 +1637,11 @@ export const CatalogMasterView: React.FC<CatalogMasterViewProps> = ({
                     required
                     value={modeloForm.nombre}
                     onChange={(e) => setModeloForm({ ...modeloForm, nombre: e.target.value })}
-                    placeholder="Ej: Predator Helios 18 AI o ThinkPad T14"
+                    placeholder={
+                      mostrarSpecsModelo
+                        ? 'Ej: Predator Helios 18 AI o ThinkPad T14'
+                        : 'Ej: Cabezal GT51 / M0H50A'
+                    }
                     className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-lg font-bold text-slate-800 text-xs focus:outline-none focus:border-[#00346F]"
                   />
                 </div>
@@ -1562,12 +1653,17 @@ export const CatalogMasterView: React.FC<CatalogMasterViewProps> = ({
                   type="text"
                   value={modeloForm.descripcion}
                   onChange={(e) => setModeloForm({ ...modeloForm, descripcion: e.target.value })}
-                  placeholder="Ej: Laptop gamer de alto rendimiento con pantalla Mini LED"
+                  placeholder={
+                    mostrarSpecsModelo
+                      ? 'Ej: Laptop gamer de alto rendimiento con pantalla Mini LED'
+                      : 'Ej: Repuesto o accesorio compatible con equipos de la marca'
+                  }
                   className="w-full p-2 bg-slate-50 border border-slate-300 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-[#00346F]"
                 />
               </div>
 
-              {/* Ficha técnica */}
+              {/* Ficha técnica: solo para Laptops, Impresoras y Monitores */}
+              {mostrarSpecsModelo && (
               <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 border-b border-slate-200 pb-2">
                   <div>
@@ -1586,7 +1682,7 @@ export const CatalogMasterView: React.FC<CatalogMasterViewProps> = ({
                     className="px-2.5 py-1 bg-white border border-slate-300 hover:bg-slate-100 text-[#00346F] rounded-md font-bold text-[11px] flex items-center gap-1 shrink-0 cursor-pointer shadow-2xs"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>+ Añadir Atributo</span>
+                    <span>Añadir Atributo</span>
                   </button>
                 </div>
 
@@ -1643,6 +1739,7 @@ export const CatalogMasterView: React.FC<CatalogMasterViewProps> = ({
                   )}
                 </div>
               </div>
+              )}
 
               <div className="pt-3 flex justify-end gap-2 border-t border-slate-100 shrink-0">
                 <button
