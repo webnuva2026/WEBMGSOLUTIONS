@@ -15,10 +15,12 @@ try {
 dotenv.config();
 
 // Puentes HTTPS (Puerto 443) en Google Apps Script para saltar bloqueos de puertos SMTP en Render Free Tier
-// Principal: cachay35.78@gmail.com | Respaldo automático: webnuva@gmail.com (200 correos/día combinados)
+// Principal: cachay35.78@gmail.com | Respaldo #1: beybonglash@gmail.com | Respaldo #2: webnuva@gmail.com (300 correos/día combinados)
 const DEFAULT_GOOGLE_MAIL_BRIDGE_URL =
   'https://script.google.com/macros/s/AKfycbz1Md52XscAjFKcPoe75IODwwHU-2OOJzjdSZs4F07aDS_1bntV9gVnoZ7bA0ISNYPF/exec';
-const FALLBACK_GOOGLE_MAIL_BRIDGE_URL =
+const FALLBACK_GOOGLE_MAIL_BRIDGE_URL_1 =
+  'https://script.google.com/macros/s/AKfycbz2trmUwh0A6TloI6r2-naFLFAu6UHPsR1AHsK5zUCXRINujVuaNjrZoGc4kBpNfJap/exec';
+const FALLBACK_GOOGLE_MAIL_BRIDGE_URL_2 =
   'https://script.google.com/macros/s/AKfycbyr0WYIKEvVZbA1WmlN24OIATYOxQEkSEIlMT02dDPCKnVeXlhh_6vz40fdQQt9zY-6yg/exec';
 
 let runtimeMailBridgeUrl: string = process.env.GOOGLE_MAIL_BRIDGE_URL || DEFAULT_GOOGLE_MAIL_BRIDGE_URL;
@@ -148,9 +150,10 @@ export async function dispatchEmail(mailOptions: {
     new Set(
       [
         DEFAULT_GOOGLE_MAIL_BRIDGE_URL,
+        FALLBACK_GOOGLE_MAIL_BRIDGE_URL_1,
         ...envBridges,
         bridgeUrl,
-        FALLBACK_GOOGLE_MAIL_BRIDGE_URL,
+        FALLBACK_GOOGLE_MAIL_BRIDGE_URL_2,
       ].filter((u) => u && u.startsWith('https://'))
     )
   );
