@@ -139,16 +139,27 @@ export const workshopService = {
     garantiaDias?: number;
     tecnicoNombre?: string;
   }): Promise<WorkshopResponse> {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 20000);
     try {
       const res = await fetch(`${API_BASE_URL}/taller/ordenes/enviar-ticket-email`, {
         method: 'POST',
         headers: getAuthHeaders(),
+        signal: controller.signal,
         body: JSON.stringify(payload),
       });
+      clearTimeout(timeoutId);
       return await res.json();
     } catch (error: any) {
+      clearTimeout(timeoutId);
       console.error('Error al enviar ticket por correo:', error);
-      return { success: false, message: 'Error de conexión al enviar el ticket por correo.' };
+      return {
+        success: false,
+        message:
+          error?.name === 'AbortError'
+            ? 'El servidor de correo tardó demasiado en responder. Intente nuevamente.'
+            : 'Error de conexión al enviar el ticket por correo.',
+      };
     }
   },
 
