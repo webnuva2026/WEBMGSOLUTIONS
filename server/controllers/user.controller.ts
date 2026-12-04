@@ -394,9 +394,10 @@ export async function updateUser(req: AuthenticatedRequest, res: Response): Prom
     }
 
     const currentUserData = existingRows[0];
-    const isRootSuperadmin = currentUserData.rol_codigo === 'SUPERADMIN' || String(currentUserData.email || '').toLowerCase() === 'mgsolutionsg@gmail.com';
+    const isOwnerRootAccount = String(currentUserData.email || '').toLowerCase() === 'mgsolutionsg@gmail.com';
+    const isTargetSuperAdmin = currentUserData.rol_codigo === 'SUPERADMIN' || isOwnerRootAccount;
     const isCallerSuperAdmin = String(req.user?.rol || '').toUpperCase() === 'SUPERADMIN';
-    if (isRootSuperadmin && !isCallerSuperAdmin) {
+    if (isTargetSuperAdmin && !isCallerSuperAdmin) {
       res.status(403).json({
         success: false,
         message: 'Solo un Super Administrador puede modificar la cuenta de otro Super Administrador.',
@@ -472,8 +473,8 @@ export async function updateUser(req: AuthenticatedRequest, res: Response): Prom
     }
     if (documentoCifrado !== undefined) { updates.push('numero_documento_cifrado = ?'); params.push(documentoCifrado); }
     
-    // Proteger cuenta raíz SUPERADMIN: nunca degradar su rol
-    if (isRootSuperadmin) {
+    // Proteger únicamente la cuenta raíz del dueño (mgsolutionsg@gmail.com): nunca degradar su rol
+    if (isOwnerRootAccount) {
       const [saRole] = await pool.query<RowDataPacket[]>('SELECT id FROM roles WHERE codigo = "SUPERADMIN" LIMIT 1');
       if (saRole.length > 0) {
         updates.push('rol_id = ?');

@@ -217,6 +217,42 @@ export async function seedSuperAdmin(): Promise<void> {
         }
       }
 
+      // Migración puntual: pasar cuenta secundaria cachay35.78@gmail.com (@MG-159535) al rol ADMIN
+      try {
+        const DEMOTE_KEY = 'demote_arnold_to_admin_2026_12';
+        await pool.query(`
+          CREATE TABLE IF NOT EXISTS _catalog_seeds (
+            seed_key VARCHAR(100) PRIMARY KEY,
+            applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+          )
+        `);
+        const [demoteDone] = await pool.query<RowDataPacket[]>(
+          'SELECT seed_key FROM _catalog_seeds WHERE seed_key = ? LIMIT 1',
+          [DEMOTE_KEY]
+        );
+        if (demoteDone.length === 0) {
+          const [adminRoleRows] = await pool.query<RowDataPacket[]>(
+            "SELECT id FROM roles WHERE codigo = 'ADMIN' LIMIT 1"
+          );
+          if (adminRoleRows.length > 0) {
+            const adminRoleId = adminRoleRows[0].id;
+            const [updRes] = await pool.query<ResultSetHeader>(
+              `UPDATE usuarios
+               SET rol_id = ?
+               WHERE LOWER(email) = 'cachay35.78@gmail.com'
+                  OR UPPER(username) = 'MG-159535'`,
+              [adminRoleId]
+            );
+            if (updRes.affectedRows > 0) {
+              console.log(`✅ Usuario cachay35.78@gmail.com (@MG-159535) reasignado a rol ADMIN (rol_id=${adminRoleId}).`);
+            }
+            await pool.query('INSERT IGNORE INTO _catalog_seeds (seed_key) VALUES (?)', [DEMOTE_KEY]);
+          }
+        }
+      } catch (demoteErr) {
+        console.warn('⚠️ No se pudo ejecutar migración de rol para cachay35.78@gmail.com:', demoteErr);
+      }
+
       console.log(`✅ Super Administrador activo confirmado: ${owner.email} (ID ${owner.id}). Contraseña y 2FA preservados.`);
       return;
     }
