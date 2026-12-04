@@ -2,12 +2,31 @@ import { Request, Response } from 'express';
 import { pool } from '../config/db';
 import { RowDataPacket, ResultSetHeader } from 'mysql2';
 
+let categoriaPadreColChecked = false;
+async function ensureCategoriaPadreColumn(): Promise<void> {
+  if (categoriaPadreColChecked) return;
+  try {
+    const [cols] = await pool.query<RowDataPacket[]>(
+      `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'categorias' AND COLUMN_NAME = 'categoria_padre_id'
+       LIMIT 1`
+    );
+    if (cols.length === 0) {
+      await pool.query('ALTER TABLE categorias ADD COLUMN categoria_padre_id INT NULL DEFAULT NULL');
+    }
+    categoriaPadreColChecked = true;
+  } catch (err) {
+    console.warn('No se pudo verificar columna categoria_padre_id:', err);
+  }
+}
+
 /**
  * GET /api/categorias
  * Lista todas las categorías con cantidad de productos registrados y sus ámbitos de uso
  */
 export async function getCategorias(req: Request, res: Response): Promise<void> {
   try {
+    await ensureCategoriaPadreColumn();
     const { ambito } = req.query;
 
     let query = `
@@ -15,10 +34,13 @@ export async function getCategorias(req: Request, res: Response): Promise<void> 
              c.es_equipo_taller AS esEquipoTaller,
              c.es_venta AS esVenta,
              c.es_repuesto_taller AS esRepuestoTaller,
+             c.categoria_padre_id AS categoriaPadreId,
+             cp.nombre AS categoriaPadreNombre,
              c.created_at AS createdAt,
              COUNT(p.id) AS totalProductos
       FROM categorias c
       INNER JOIN estados e ON c.estado_id = e.id
+      LEFT JOIN categorias cp ON c.categoria_padre_id = cp.id
       LEFT JOIN productos p ON p.categoria_id = c.id
       WHERE 1=1
     `;
@@ -34,7 +56,8 @@ export async function getCategorias(req: Request, res: Response): Promise<void> 
 
     query += `
       GROUP BY c.id, c.nombre, c.descripcion, e.nombre, c.estado_id, 
-               c.es_equipo_taller, c.es_venta, c.es_repuesto_taller, c.created_at
+               c.es_equipo_taller, c.es_venta, c.es_repuesto_taller,
+               c.categoria_padre_id, cp.nombre, c.created_at
       ORDER BY c.nombre ASC
     `;
 
@@ -51,6 +74,8 @@ export async function getCategorias(req: Request, res: Response): Promise<void> 
         esEquipoTaller: Boolean(r.esEquipoTaller),
         esVenta: Boolean(r.esVenta),
         esRepuestoTaller: Boolean(r.esRepuestoTaller),
+        categoriaPadreId: r.categoriaPadreId || null,
+        categoriaPadreNombre: r.categoriaPadreNombre || null,
         totalProductos: Number(r.totalProductos) || 0,
         createdAt: r.createdAt,
       })),
@@ -67,12 +92,14 @@ export async function getCategorias(req: Request, res: Response): Promise<void> 
  */
 export async function createCategoria(req: Request, res: Response): Promise<void> {
   try {
+    await ensureCategoriaPadreColumn();
     const {
       nombre,
       descripcion,
       esEquipoTaller = false,
       esVenta = true,
       esRepuestoTaller = false,
+      categoriaPadreId = null,
     } = req.body;
 
     if (!nombre || !nombre.trim()) {
@@ -92,15 +119,18 @@ export async function createCategoria(req: Request, res: Response): Promise<void
       return;
     }
 
+    const parsedPadreId = categoriaPadreId ? Number(categoriaPadreId) : null;
+
     const [result] = await pool.query<ResultSetHeader>(
-      `INSERT INTO categorias (nombre, descripcion, es_equipo_taller, es_venta, es_repuesto_taller, estado_id) 
-       VALUES (?, ?, ?, ?, ?, 1)`,
+      `INSERT INTO categorias (nombre, descripcion, es_equipo_taller, es_venta, es_repuesto_taller, categoria_padre_id, estado_id) 
+       VALUES (?, ?, ?, ?, ?, ?, 1)`,
       [
         cleanNombre,
         descripcion?.trim() || null,
         Boolean(esEquipoTaller) ? 1 : 0,
         Boolean(esVenta) ? 1 : 0,
         Boolean(esRepuestoTaller) ? 1 : 0,
+        parsedPadreId,
       ]
     );
 
@@ -116,6 +146,7 @@ export async function createCategoria(req: Request, res: Response): Promise<void
         esEquipoTaller: Boolean(esEquipoTaller),
         esVenta: Boolean(esVenta),
         esRepuestoTaller: Boolean(esRepuestoTaller),
+        categoriaPadreId: parsedPadreId,
         totalProductos: 0,
       },
     });
@@ -131,6 +162,7 @@ export async function createCategoria(req: Request, res: Response): Promise<void
  */
 export async function updateCategoria(req: Request, res: Response): Promise<void> {
   try {
+    await ensureCategoriaPadreColumn();
     const categoriaId = Number(req.params.id);
     const {
       nombre,
@@ -138,6 +170,7 @@ export async function updateCategoria(req: Request, res: Response): Promise<void
       esEquipoTaller,
       esVenta,
       esRepuestoTaller,
+      categoriaPadreId,
     } = req.body;
 
     if (isNaN(categoriaId)) {
@@ -162,13 +195,19 @@ export async function updateCategoria(req: Request, res: Response): Promise<void
       return;
     }
 
+    const parsedPadreId =
+      categoriaPadreId && Number(categoriaPadreId) !== categoriaId
+        ? Number(categoriaPadreId)
+        : null;
+
     await pool.query(
       `UPDATE categorias 
        SET nombre = ?, 
            descripcion = ?,
            es_equipo_taller = ?,
            es_venta = ?,
-           es_repuesto_taller = ?
+           es_repuesto_taller = ?,
+           categoria_padre_id = ?
        WHERE id = ?`,
       [
         cleanNombre,
@@ -176,6 +215,7 @@ export async function updateCategoria(req: Request, res: Response): Promise<void
         Boolean(esEquipoTaller) ? 1 : 0,
         Boolean(esVenta) ? 1 : 0,
         Boolean(esRepuestoTaller) ? 1 : 0,
+        parsedPadreId,
         categoriaId,
       ]
     );
@@ -190,6 +230,7 @@ export async function updateCategoria(req: Request, res: Response): Promise<void
         esEquipoTaller: Boolean(esEquipoTaller),
         esVenta: Boolean(esVenta),
         esRepuestoTaller: Boolean(esRepuestoTaller),
+        categoriaPadreId: parsedPadreId,
       },
     });
   } catch (error: any) {

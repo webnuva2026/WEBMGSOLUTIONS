@@ -213,6 +213,8 @@ export interface Categoria {
   esEquipoTaller?: boolean;
   esVenta?: boolean;
   esRepuestoTaller?: boolean;
+  categoriaPadreId?: number | null;
+  categoriaPadreNombre?: string | null;
   totalProductos?: number;
   createdAt?: string;
 }

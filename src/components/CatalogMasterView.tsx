@@ -129,8 +129,10 @@ export const CatalogMasterView: React.FC<CatalogMasterViewProps> = ({
     esEquipoTaller: false,
     esVenta: true,
     esRepuestoTaller: false,
+    categoriaPadreId: null,
   });
   const [savingCat, setSavingCat] = useState(false);
+  const [expandedRepuestos, setExpandedRepuestos] = useState<Record<number, boolean>>({});
 
   // ─── MODAL MARCA ───
   const [isMarcaModalOpen, setIsMarcaModalOpen] = useState(false);
@@ -211,15 +213,40 @@ export const CatalogMasterView: React.FC<CatalogMasterViewProps> = ({
     return map;
   }, [marcas]);
 
+  // Repuestos hijos agrupados por categoría de equipo padre
+  const repuestosPorCategoriaPadre = useMemo(() => {
+    const map = new Map<number, Categoria[]>();
+    for (const c of categorias) {
+      if (c.categoriaPadreId) {
+        if (!map.has(c.categoriaPadreId)) map.set(c.categoriaPadreId, []);
+        map.get(c.categoriaPadreId)!.push(c);
+      }
+    }
+    return map;
+  }, [categorias]);
+
+  const categoriasPrincipales = useMemo(
+    () => categorias.filter((c) => !c.categoriaPadreId),
+    [categorias]
+  );
+
   // ─── FILTRADOS ───
   const filteredCategorias = useMemo(() => {
-    const q = searchCat.toLowerCase();
-    return categorias.filter(
-      (c) =>
+    const q = searchCat.toLowerCase().trim();
+    if (!q) return categoriasPrincipales;
+    return categoriasPrincipales.filter((c) => {
+      const matchSelf =
         c.nombre.toLowerCase().includes(q) ||
-        (c.descripcion && c.descripcion.toLowerCase().includes(q))
-    );
-  }, [categorias, searchCat]);
+        (c.descripcion && c.descripcion.toLowerCase().includes(q));
+      const hijos = repuestosPorCategoriaPadre.get(c.id) || [];
+      const matchHijo = hijos.some(
+        (h) =>
+          h.nombre.toLowerCase().includes(q) ||
+          (h.descripcion && h.descripcion.toLowerCase().includes(q))
+      );
+      return matchSelf || matchHijo;
+    });
+  }, [categoriasPrincipales, repuestosPorCategoriaPadre, searchCat]);
 
   const filteredMarcas = useMemo(() => {
     const q = searchMarca.toLowerCase();
@@ -263,7 +290,22 @@ export const CatalogMasterView: React.FC<CatalogMasterViewProps> = ({
       esEquipoTaller: false,
       esVenta: true,
       esRepuestoTaller: false,
+      categoriaPadreId: null,
     });
+    setIsCatModalOpen(true);
+  };
+
+  const handleOpenNewRepuesto = (padreCat: Categoria) => {
+    setEditingCat(null);
+    setCatForm({
+      nombre: '',
+      descripcion: '',
+      esEquipoTaller: false,
+      esVenta: false,
+      esRepuestoTaller: true,
+      categoriaPadreId: padreCat.id,
+    });
+    setExpandedRepuestos((prev) => ({ ...prev, [padreCat.id]: true }));
     setIsCatModalOpen(true);
   };
 
@@ -275,6 +317,7 @@ export const CatalogMasterView: React.FC<CatalogMasterViewProps> = ({
       esEquipoTaller: Boolean(c.esEquipoTaller),
       esVenta: c.esVenta !== undefined ? Boolean(c.esVenta) : true,
       esRepuestoTaller: Boolean(c.esRepuestoTaller),
+      categoriaPadreId: c.categoriaPadreId || null,
     });
     setIsCatModalOpen(true);
   };
@@ -729,7 +772,7 @@ export const CatalogMasterView: React.FC<CatalogMasterViewProps> = ({
                   <th className="py-3 px-4">Nombre de Categoría</th>
                   <th className="py-3 px-4">Ámbito Operativo</th>
                   <th className="py-3 px-4">Descripción Operativa</th>
-                  <th className="py-3 px-4 text-center">Marcas Vinculadas</th>
+                  <th className="py-3 px-4 text-center">Marcas & Repuestos</th>
                   <th className="py-3 px-4 text-center">Estado</th>
                   <th className="py-3 px-4 text-right">Acciones</th>
                 </tr>
@@ -751,7 +794,9 @@ export const CatalogMasterView: React.FC<CatalogMasterViewProps> = ({
                 ) : (
                   filteredCategorias.map((cat, idx) => {
                     const marcasDeEstaCat = marcasPorCategoria.get(cat.id) || [];
+                    const repuestosDeEstaCat = repuestosPorCategoriaPadre.get(cat.id) || [];
                     const isExpanded = !!expandedCategories[cat.id];
+                    const isRepuestosOpen = !!expandedRepuestos[cat.id] || (searchCat.trim().length > 0 && repuestosDeEstaCat.length > 0);
 
                     return (
                       <React.Fragment key={cat.id}>
@@ -803,19 +848,43 @@ export const CatalogMasterView: React.FC<CatalogMasterViewProps> = ({
                             {cat.descripcion || <span className="italic text-slate-300">Sin descripción</span>}
                           </td>
                           <td className="py-3.5 px-4 text-center">
-                            <button
-                              type="button"
-                              onClick={() => handleSelectCategory(cat)}
-                              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold transition-all cursor-pointer ${
-                                marcasDeEstaCat.length > 0
-                                  ? 'bg-blue-100 text-[#00346F] hover:bg-blue-200 hover:scale-105'
-                                  : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
-                              }`}
-                              title={`Ver marcas registradas en ${cat.nombre}`}
-                            >
-                              <span>{marcasDeEstaCat.length} {marcasDeEstaCat.length === 1 ? 'marca' : 'marcas'}</span>
-                              <span className="text-xs">➔</span>
-                            </button>
+                            <div className="flex flex-col items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleSelectCategory(cat)}
+                                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold transition-all cursor-pointer ${
+                                  marcasDeEstaCat.length > 0
+                                    ? 'bg-blue-100 text-[#00346F] hover:bg-blue-200 hover:scale-105'
+                                    : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
+                                }`}
+                                title={`Ver marcas registradas en ${cat.nombre}`}
+                              >
+                                <span>{marcasDeEstaCat.length} {marcasDeEstaCat.length === 1 ? 'marca' : 'marcas'}</span>
+                                <span className="text-xs">➔</span>
+                              </button>
+                              {(repuestosDeEstaCat.length > 0 || cat.esEquipoTaller) && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedRepuestos((prev) => ({ ...prev, [cat.id]: !prev[cat.id] }))
+                                  }
+                                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold border transition-all cursor-pointer ${
+                                    isRepuestosOpen
+                                      ? 'bg-purple-600 text-white border-purple-600'
+                                      : repuestosDeEstaCat.length > 0
+                                      ? 'bg-purple-50 text-purple-800 border-purple-200 hover:bg-purple-100'
+                                      : 'bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100'
+                                  }`}
+                                  title={`Ver repuestos internos vinculados a ${cat.nombre}`}
+                                >
+                                  <Wrench className="w-3 h-3" />
+                                  <span>
+                                    {repuestosDeEstaCat.length} {repuestosDeEstaCat.length === 1 ? 'repuesto' : 'repuestos'}
+                                  </span>
+                                  {isRepuestosOpen ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                                </button>
+                              )}
+                            </div>
                           </td>
                           <td className="py-3.5 px-4 text-center">
                             <button
@@ -832,6 +901,17 @@ export const CatalogMasterView: React.FC<CatalogMasterViewProps> = ({
                           </td>
                           <td className="py-3.5 px-4 text-right">
                             <div className="flex items-center justify-end gap-1.5">
+                              {!readOnly && cat.esEquipoTaller && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenNewRepuesto(cat)}
+                                  className="px-2.5 py-1 bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 rounded-lg text-[10px] font-bold flex items-center gap-1 whitespace-nowrap cursor-pointer transition-all shadow-2xs"
+                                  title={`Agregar categoría de repuesto interno para ${cat.nombre}`}
+                                >
+                                  <Wrench className="w-3 h-3 shrink-0" />
+                                  <span>+ Repuesto</span>
+                                </button>
+                              )}
                               {!readOnly && (
                                 <button
                                   type="button"
@@ -855,6 +935,117 @@ export const CatalogMasterView: React.FC<CatalogMasterViewProps> = ({
                             </div>
                           </td>
                         </tr>
+
+                        {/* DESPLIEGUE ANIDADO: REPUESTOS INTERNOS DE ESTA CATEGORÍA DE EQUIPO */}
+                        {isRepuestosOpen && (
+                          <tr className="bg-purple-50/40 border-y border-purple-200">
+                            <td colSpan={6} className="p-4">
+                              <div className="bg-white rounded-xl border border-purple-200 p-4 space-y-3 shadow-inner">
+                                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-purple-100 pb-2">
+                                  <div className="flex items-center gap-2">
+                                    <Wrench className="w-4 h-4 text-purple-700" />
+                                    <h4 className="font-bold text-xs text-slate-800">
+                                      Repuestos internos de <span className="text-purple-700 underline">{cat.nombre}</span>
+                                    </h4>
+                                    <span className="px-2 py-0.5 bg-purple-100 text-purple-800 rounded text-[10px] font-bold">
+                                      {repuestosDeEstaCat.length} {repuestosDeEstaCat.length === 1 ? 'tipo' : 'tipos'}
+                                    </span>
+                                  </div>
+                                  {!readOnly && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenNewRepuesto(cat)}
+                                      className="px-3 py-1 bg-purple-700 hover:bg-purple-800 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-2xs cursor-pointer transition-all"
+                                    >
+                                      <Plus className="w-3.5 h-3.5" />
+                                      <span>Nuevo Repuesto para {cat.nombre}</span>
+                                    </button>
+                                  )}
+                                </div>
+
+                                {repuestosDeEstaCat.length === 0 ? (
+                                  <div className="p-4 text-center text-slate-500 text-xs bg-slate-50 rounded-lg border border-dashed border-purple-200 space-y-2">
+                                    <p className="font-medium">No hay repuestos internos vinculados a {cat.nombre} todavía.</p>
+                                    {!readOnly && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleOpenNewRepuesto(cat)}
+                                        className="px-3 py-1.5 bg-purple-700 hover:bg-purple-800 text-white rounded-lg font-bold text-xs inline-flex items-center gap-1 shadow-xs cursor-pointer"
+                                      >
+                                        <Plus className="w-3.5 h-3.5" />
+                                        <span>Crear Primer Repuesto de {cat.nombre}</span>
+                                      </button>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                                    {repuestosDeEstaCat.map((rep) => {
+                                      const marcasRep = marcasPorCategoria.get(rep.id) || [];
+                                      return (
+                                        <div
+                                          key={rep.id}
+                                          className="p-3 bg-purple-50/30 border border-purple-200/80 rounded-lg hover:border-purple-400 transition-all flex flex-col justify-between gap-2"
+                                        >
+                                          <div className="space-y-1">
+                                            <div className="flex items-start justify-between gap-2">
+                                              <span className="font-bold text-xs text-slate-900">{rep.nombre}</span>
+                                              <button
+                                                type="button"
+                                                onClick={() => handleToggleCat(rep)}
+                                                className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold cursor-pointer shrink-0 ${
+                                                  rep.estado === 'ACTIVO'
+                                                    ? 'bg-emerald-100 text-emerald-800'
+                                                    : 'bg-red-100 text-red-800'
+                                                }`}
+                                              >
+                                                {rep.estado}
+                                              </button>
+                                            </div>
+                                            <p className="text-[11px] text-slate-500 line-clamp-2">
+                                              {rep.descripcion || 'Repuesto de uso técnico interno.'}
+                                            </p>
+                                          </div>
+
+                                          <div className="pt-2 border-t border-purple-100 flex items-center justify-between gap-2 text-[10px]">
+                                            <div className="flex items-center gap-1.5">
+                                              {!readOnly && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleOpenNewMarca(rep.id)}
+                                                  className="px-2 py-0.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded font-bold flex items-center gap-0.5 cursor-pointer"
+                                                >
+                                                  <Plus className="w-3 h-3" />
+                                                  <span>Marca</span>
+                                                </button>
+                                              )}
+                                              <button
+                                                type="button"
+                                                onClick={() => handleSelectCategory(rep)}
+                                                className="font-bold text-purple-700 hover:underline cursor-pointer"
+                                              >
+                                                Ver marcas ({marcasRep.length}) ➔
+                                              </button>
+                                            </div>
+                                            {!readOnly && (
+                                              <button
+                                                type="button"
+                                                onClick={() => handleOpenEditCat(rep)}
+                                                className="p-1 text-slate-400 hover:text-purple-700 rounded cursor-pointer"
+                                                title="Editar repuesto"
+                                              >
+                                                <Edit2 className="w-3.5 h-3.5" />
+                                              </button>
+                                            )}
+                                          </div>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        )}
 
                         {/* DESPLIEGUE EN CASCADA: MARCAS Y MODELOS DE ESTA CATEGORÍA */}
                         {isExpanded && (
@@ -1365,7 +1556,13 @@ export const CatalogMasterView: React.FC<CatalogMasterViewProps> = ({
               <div className="flex items-center gap-2">
                 <Layers className="w-4 h-4 text-[#00346F]" />
                 <h3 className="text-sm font-bold text-[#00346F]">
-                  {editingCat ? 'Editar Categoría' : 'Nueva Categoría de Productos'}
+                  {editingCat
+                    ? catForm.categoriaPadreId
+                      ? 'Editar Repuesto de Equipo'
+                      : 'Editar Categoría'
+                    : catForm.categoriaPadreId
+                    ? `Nuevo Repuesto para ${categorias.find((c) => c.id === catForm.categoriaPadreId)?.nombre || 'Equipo'}`
+                    : 'Nueva Categoría de Productos'}
                 </h3>
               </div>
               <button onClick={() => setIsCatModalOpen(false)} className="text-slate-400 hover:text-slate-600">
@@ -1375,15 +1572,53 @@ export const CatalogMasterView: React.FC<CatalogMasterViewProps> = ({
 
             <form onSubmit={handleSaveCat} className="p-5 space-y-4 text-xs">
               <div>
-                <label className="block font-bold text-slate-700 uppercase mb-1">Nombre de la Categoría *</label>
+                <label className="block font-bold text-slate-700 uppercase mb-1">
+                  {catForm.categoriaPadreId ? 'Nombre del Tipo de Repuesto *' : 'Nombre de la Categoría *'}
+                </label>
                 <input
                   type="text"
                   required
                   value={catForm.nombre}
                   onChange={(e) => setCatForm({ ...catForm, nombre: e.target.value.toUpperCase() })}
-                  placeholder="Ej: LAPTOPS, IMPRESORAS, MONITORES"
+                  placeholder={
+                    catForm.categoriaPadreId
+                      ? 'Ej: CABEZAL DE IMPRESIÓN, TECLADOS, PANTALLAS'
+                      : 'Ej: LAPTOPS, IMPRESORAS, MONITORES'
+                  }
                   className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-lg font-bold text-slate-800 text-sm focus:outline-none focus:border-[#00346F]"
                 />
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 uppercase mb-1">
+                  Pertenece como Repuesto de (Opcional)
+                </label>
+                <select
+                  value={catForm.categoriaPadreId || ''}
+                  onChange={(e) => {
+                    const padreId = e.target.value ? Number(e.target.value) : null;
+                    setCatForm((prev) => ({
+                      ...prev,
+                      categoriaPadreId: padreId,
+                      ...(padreId && !editingCat
+                        ? { esEquipoTaller: false, esVenta: false, esRepuestoTaller: true }
+                        : {}),
+                    }));
+                  }}
+                  className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-lg font-bold text-slate-800 text-xs focus:outline-none focus:border-[#00346F]"
+                >
+                  <option value="">Categoría Principal (Nivel superior)</option>
+                  {categoriasPrincipales
+                    .filter((c) => c.id !== editingCat?.id)
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>
+                        🔧 Repuesto de: {c.nombre}
+                      </option>
+                    ))}
+                </select>
+                <p className="text-[10px] text-slate-400 mt-1">
+                  Si eliges un equipo padre (ej. IMPRESORAS), este repuesto aparecerá ordenado dentro de ese equipo y disponible para el técnico.
+                </p>
               </div>
 
               <div>

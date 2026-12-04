@@ -1116,6 +1116,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
       const marca = catMarcas.find((m) => m.id === mo.marcaId);
       const categoria = catCategorias.find((c) => c.id === marca?.categoriaId);
       const searchable = [
+        categoria?.categoriaPadreNombre || '',
         categoria?.nombre || '',
         marca?.nombre || '',
         mo.nombre || '',
@@ -1484,13 +1485,56 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                             </button>
                           )}
                         </div>
-                        <div className="flex flex-wrap gap-1.5">
-                          {catCategoriasFiltradas.length === 0 ? (
-                            <span className="text-xs text-slate-500 italic py-1">
-                              No hay categorías registradas bajo este ámbito operativo.
-                            </span>
-                          ) : (
-                            catCategoriasFiltradas.map((c) => {
+                        {catCategoriasFiltradas.length === 0 ? (
+                          <span className="text-xs text-slate-500 italic py-1 block">
+                            No hay categorías registradas bajo este ámbito operativo.
+                          </span>
+                        ) : tipoPedidoFiltro === 'REPUESTO' ? (
+                          <div className="space-y-2.5">
+                            {Array.from(
+                              catCategoriasFiltradas.reduce((acc, c) => {
+                                const group = c.categoriaPadreNombre
+                                  ? `Repuestos de ${c.categoriaPadreNombre}`
+                                  : 'Otros Repuestos e Insumos';
+                                if (!acc.has(group)) acc.set(group, []);
+                                acc.get(group)!.push(c);
+                                return acc;
+                              }, new Map<string, Categoria[]>())
+                            ).map(([groupLabel, cats]) => (
+                              <div key={groupLabel} className="space-y-1">
+                                <span className="text-[10px] font-extrabold uppercase tracking-wider text-purple-700 block">
+                                  🔧 {groupLabel}
+                                </span>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {cats.map((c) => {
+                                    const isSel = catFiltroCategoria === c.id;
+                                    return (
+                                      <button
+                                        key={c.id}
+                                        type="button"
+                                        onClick={() => {
+                                          setCatFiltroCategoria(c.id);
+                                          setCatFiltroMarca('');
+                                          setCatModeloSel(null);
+                                          setCatDestino(c.esVenta ? 'MIXTO' : 'SERVICIO_TALLER');
+                                        }}
+                                        className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${
+                                          isSel
+                                            ? 'bg-purple-700 text-white shadow-xs'
+                                            : 'border border-purple-200 bg-white text-slate-700 hover:bg-purple-50 hover:border-purple-400'
+                                        }`}
+                                      >
+                                        {c.nombre}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="flex flex-wrap gap-1.5">
+                            {catCategoriasFiltradas.map((c) => {
                               const isSel = catFiltroCategoria === c.id;
                               return (
                                 <button
@@ -1513,12 +1557,12 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                                     : 'border border-slate-200 bg-white text-slate-700 hover:bg-indigo-50 hover:border-indigo-300'
                                     }`}
                                 >
-                                  {c.nombre}
+                                  {c.categoriaPadreNombre ? `${c.nombre} (${c.categoriaPadreNombre})` : c.nombre}
                                 </button>
                               );
-                            })
-                          )}
-                        </div>
+                            })}
+                          </div>
+                        )}
                       </div>
 
                       {/* PASO 2: MARCA */}

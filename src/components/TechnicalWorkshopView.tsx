@@ -649,6 +649,15 @@ export const TechnicalWorkshopView: React.FC<TechnicalWorkshopViewProps> = ({
     [repuestosDisponibles, selectedProdId]
   );
 
+  const getRepuestoEquipoPadre = (p: Producto) => {
+    const cat = dbCategorias.find(
+      (c) =>
+        c.id === p.categoriaId ||
+        (c.nombre && p.categoriaNombre && c.nombre.toUpperCase() === p.categoriaNombre.toUpperCase())
+    );
+    return cat?.categoriaPadreNombre || '';
+  };
+
   const filteredRepuestos = useMemo(() => {
     const q = repuestoSearchQuery.trim().toLowerCase();
     const list = !q || selectedRepuestoObj
@@ -658,7 +667,14 @@ export const TechnicalWorkshopView: React.FC<TechnicalWorkshopViewProps> = ({
           const codigo = (p.codigo || '').toLowerCase();
           const marca = (p.marcaNombre || '').toLowerCase();
           const categoria = (p.categoriaNombre || '').toLowerCase();
-          return nombre.includes(q) || codigo.includes(q) || marca.includes(q) || categoria.includes(q);
+          const padre = getRepuestoEquipoPadre(p).toLowerCase();
+          return (
+            nombre.includes(q) ||
+            codigo.includes(q) ||
+            marca.includes(q) ||
+            categoria.includes(q) ||
+            padre.includes(q)
+          );
         });
 
     return [...list].sort((a, b) => {
@@ -667,7 +683,7 @@ export const TechnicalWorkshopView: React.FC<TechnicalWorkshopViewProps> = ({
       if (aInStock !== bInStock) return bInStock - aInStock;
       return (a.nombre || '').localeCompare(b.nombre || '');
     });
-  }, [repuestosDisponibles, repuestoSearchQuery, selectedRepuestoObj]);
+  }, [repuestosDisponibles, repuestoSearchQuery, selectedRepuestoObj, dbCategorias]);
 
   useEffect(() => {
     if (selectedProdId !== 0 && !repuestosDisponibles.some((r) => r.id === selectedProdId)) {
@@ -789,7 +805,16 @@ export const TechnicalWorkshopView: React.FC<TechnicalWorkshopViewProps> = ({
                         </div>
                         {(p.marcaNombre || p.categoriaNombre) && (
                           <p className="text-[10px] text-slate-400 mt-0.5 truncate">
-                            {[p.marcaNombre, p.categoriaNombre].filter(Boolean).join(' • ')}
+                            {[
+                              p.marcaNombre,
+                              p.categoriaNombre
+                                ? getRepuestoEquipoPadre(p)
+                                  ? `${p.categoriaNombre} (${getRepuestoEquipoPadre(p)})`
+                                  : p.categoriaNombre
+                                : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' • ')}
                           </p>
                         )}
                       </div>

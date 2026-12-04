@@ -349,6 +349,60 @@ export async function seedSuperAdmin(): Promise<void> {
         console.warn('⚠️ No se pudo ejecutar bloque clean_slate_2026_12_04:', cleanOuterErr);
       }
 
+      // Migración puntual: columna categoria_padre_id y jerarquía de repuestos bajo IMPRESORAS
+      try {
+        const [colCheck] = await pool.query<RowDataPacket[]>(
+          `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+           WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'categorias' AND COLUMN_NAME = 'categoria_padre_id'
+           LIMIT 1`
+        );
+        if (colCheck.length === 0) {
+          await pool.query(
+            'ALTER TABLE categorias ADD COLUMN categoria_padre_id INT NULL DEFAULT NULL'
+          );
+          console.log('✅ Columna categoria_padre_id agregada a categorias.');
+        }
+
+        const HIERARCHY_KEY = 'categoria_padre_impresoras_2026_12';
+        await pool.query(`
+          CREATE TABLE IF NOT EXISTS _catalog_seeds (
+            seed_key VARCHAR(100) PRIMARY KEY,
+            applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+          )
+        `);
+        const [hierDone] = await pool.query<RowDataPacket[]>(
+          'SELECT seed_key FROM _catalog_seeds WHERE seed_key = ? LIMIT 1',
+          [HIERARCHY_KEY]
+        );
+        if (hierDone.length === 0) {
+          const [impRows] = await pool.query<RowDataPacket[]>(
+            "SELECT id FROM categorias WHERE UPPER(nombre) LIKE 'IMPRESORA%' ORDER BY id ASC LIMIT 1"
+          );
+          if (impRows.length > 0) {
+            const impId = impRows[0].id;
+            // Vincular ALMOHADILLAS DE TINTA, CABEZAL DE IMPRESIÓN y RODILLO DE ALIMENTACIÓN bajo IMPRESORAS
+            await pool.query(
+              `UPDATE categorias
+               SET categoria_padre_id = ?,
+                   es_repuesto_taller = 1,
+                   es_venta = 0,
+                   es_equipo_taller = 0
+               WHERE id != ?
+                 AND (
+                   UPPER(nombre) LIKE '%ALMOHADILLA%'
+                   OR UPPER(nombre) LIKE '%CABEZAL%'
+                   OR UPPER(nombre) LIKE '%RODILLO%'
+                 )`,
+              [impId, impId]
+            );
+            console.log(`✅ Repuestos de impresora vinculados bajo IMPRESORAS (id=${impId}) y RODILLO DE ALIMENTACIÓN marcado como repuesto interno.`);
+          }
+          await pool.query('INSERT IGNORE INTO _catalog_seeds (seed_key) VALUES (?)', [HIERARCHY_KEY]);
+        }
+      } catch (hierErr) {
+        console.warn('⚠️ Error al configurar jerarquía categoria_padre_id:', hierErr);
+      }
+
       console.log(`✅ Super Administrador activo confirmado: ${owner.email} (ID ${owner.id}). Contraseña y 2FA preservados.`);
       return;
     }

@@ -16,6 +16,7 @@ export interface CreateCategoriaData {
   esEquipoTaller?: boolean;
   esVenta?: boolean;
   esRepuestoTaller?: boolean;
+  categoriaPadreId?: number | null;
 }
 
 export const categoryService = {
