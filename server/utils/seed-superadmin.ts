@@ -455,9 +455,9 @@ export async function seedSuperAdmin(): Promise<void> {
         console.warn('⚠️ Error al configurar modelos.requiere_serie:', serieErr);
       }
 
-      // Migración puntual: eliminar usuarios de prueba UTP (@MG-302109, @MG-804875, u21316643@utp.edu.pe, u20225340@utp.edu.pe)
+      // Migración puntual: eliminar usuarios de prueba UTP (@MG-987781, @MG-869407, u21316643@utp.edu.pe, u20225340@utp.edu.pe)
       try {
-        const DEL_UTP_KEY = 'delete_test_users_utp_v2_2026_12_04';
+        const DEL_UTP_KEY = 'delete_test_users_utp_v3_2026_12_04';
         await pool.query(`
           CREATE TABLE IF NOT EXISTS _catalog_seeds (
             seed_key VARCHAR(100) PRIMARY KEY,
@@ -475,7 +475,7 @@ export async function seedSuperAdmin(): Promise<void> {
             const [utpUsers] = await delConn.query<RowDataPacket[]>(
               `SELECT id, email, username FROM usuarios
                WHERE LOWER(email) IN ('u21316643@utp.edu.pe', 'u20225340@utp.edu.pe')
-                  OR UPPER(username) IN ('MG-985986', 'MG-142668', 'MG-302109', 'MG-804875')`
+                  OR UPPER(username) IN ('MG-985986', 'MG-142668', 'MG-302109', 'MG-804875', 'MG-987781', 'MG-869407')`
             );
             for (const u of utpUsers) {
               if (u.id === owner.id) continue;
