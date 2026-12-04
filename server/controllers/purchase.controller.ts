@@ -305,7 +305,28 @@ export async function getCompras(req: AuthenticatedRequest, res: Response): Prom
       const rawObs = String(c.observaciones || '');
       const isPendingOrder = rawObs.startsWith('[PEDIDO_SOLICITADO]');
       const isApprovedOrder = rawObs.startsWith('[PEDIDO_APROBADO]');
+      const isArrivalRegistered = rawObs.startsWith('[LLEGADA_REGISTRADA]');
       const isReceived = rawObs.startsWith('[RECIBIDO_ALMACEN]');
+
+      let numeroGuiaRemision = '';
+      const matchGuiaTag = rawObs.match(/\[GU[ÍI]A:\s*([^\]]+)\]/i);
+      if (matchGuiaTag) {
+        numeroGuiaRemision = matchGuiaTag[1].trim();
+      }
+
+      let recibidoPuertaPor = '';
+      let fechaLlegadaFisica = '';
+      const matchLlegada = rawObs.match(/\[Llegada:\s*([^\]]+)\]/i);
+      if (matchLlegada) {
+        const rawLleg = matchLlegada[1].trim();
+        if (rawLleg.includes('|')) {
+          const [namePart, datePart] = rawLleg.split('|');
+          recibidoPuertaPor = (namePart || '').trim();
+          fechaLlegadaFisica = (datePart || '').trim();
+        } else {
+          recibidoPuertaPor = rawLleg;
+        }
+      }
 
       let aprobadoPor = '';
       const matchAprobado = rawObs.match(/\[Aprobado por:\s*([^\]]+)\]/i);
@@ -355,7 +376,10 @@ export async function getCompras(req: AuthenticatedRequest, res: Response): Prom
       const cleanObs = rawObs
         .replace(/^\[PEDIDO_SOLICITADO\]\s*/i, '')
         .replace(/^\[PEDIDO_APROBADO\]\s*/i, '')
+        .replace(/^\[LLEGADA_REGISTRADA\]\s*/i, '')
         .replace(/^\[RECIBIDO_ALMACEN\]\s*/i, '')
+        .replace(/\[GU[ÍI]A:[^\]]+\]\s*/gi, '')
+        .replace(/\[Llegada:[^\]]+\]\s*/gi, '')
         .replace(/\[Aprobado por:[^\]]+\]\s*/gi, '')
         .replace(/\[Recepcionado por:[^\]]+\]\s*/gi, '')
         .replace(/\[Doc F[í\u00ED]sico:[^\]]+\]\s*/gi, '')
@@ -366,6 +390,8 @@ export async function getCompras(req: AuthenticatedRequest, res: Response): Prom
           ? 'ANULADA'
           : isReceived
           ? 'REGISTRADA'
+          : isArrivalRegistered
+          ? 'EN_REVISION'
           : isApprovedOrder
           ? 'APROBADO'
           : isPendingOrder
@@ -403,6 +429,9 @@ export async function getCompras(req: AuthenticatedRequest, res: Response): Prom
         recepcionadoPor: recepcionadoPor || undefined,
         fechaRecepcion: fechaRecepcion || undefined,
         docFisicoRecepcion: docFisicoRecepcion || undefined,
+        numeroGuiaRemision: numeroGuiaRemision || undefined,
+        fechaLlegadaFisica: fechaLlegadaFisica || undefined,
+        recibidoPuertaPor: recibidoPuertaPor || undefined,
         recepcionParcial,
         productosOmitidos: productosOmitidos.length > 0 ? productosOmitidos : undefined,
         motivoIncidenciaParcial: motivoIncidenciaParcial || undefined,
@@ -678,6 +707,96 @@ export async function createCompra(req: AuthenticatedRequest, res: Response): Pr
 }
 
 /**
+ * POST /api/compras/:id/registrar-llegada
+ * Etapa 1 en puerta de almacén: registra la llegada física de la caja/paquete con N° de Guía de Remisión (campo libre),
+ * sin sumar todavía al stock hasta completar la Etapa 2 (Revisión de Productos y Factura).
+ */
+export async function registrarLlegadaCompra(req: AuthenticatedRequest, res: Response): Promise<void> {
+  try {
+    const compraId = Number(req.params.id);
+    if (isNaN(compraId)) {
+      res.status(400).json({ success: false, message: 'ID de pedido inválido.' });
+      return;
+    }
+
+    const { numeroGuiaRemision = '', observacionesLlegada = '' } = req.body;
+    const cleanGuia = String(numeroGuiaRemision || '').trim();
+    if (cleanGuia.length < 2) {
+      res.status(400).json({
+        success: false,
+        message: 'Ingrese el N° de Guía de Remisión (campo libre, mínimo 2 caracteres).',
+      });
+      return;
+    }
+
+    const [compraRows] = await pool.query<RowDataPacket[]>(
+      'SELECT id, codigo, sucursal_id, estado_id, observaciones FROM compras WHERE id = ?',
+      [compraId]
+    );
+
+    if (compraRows.length === 0) {
+      res.status(404).json({ success: false, message: 'Orden de pedido no encontrada.' });
+      return;
+    }
+
+    const cmp = compraRows[0];
+    if (!canAccessOrderBranch(req, cmp.sucursal_id)) {
+      res.status(403).json({ success: false, message: 'No tiene permisos para registrar llegadas de otra sucursal.' });
+      return;
+    }
+    if (cmp.estado_id !== 1) {
+      res.status(400).json({ success: false, message: 'No se puede registrar llegada de un pedido anulado.' });
+      return;
+    }
+
+    const rawObs = String(cmp.observaciones || '');
+    if (rawObs.startsWith('[RECIBIDO_ALMACEN]')) {
+      res.status(400).json({ success: false, message: 'Este pedido ya fue recepcionado y sumado al stock.' });
+      return;
+    }
+
+    let receiverName = req.user?.nombre || req.user?.username || 'Personal de Almacén';
+    if (req.user?.userId) {
+      const [userRows] = await pool.query<RowDataPacket[]>(
+        'SELECT nombre_completo FROM usuarios WHERE id = ? LIMIT 1',
+        [req.user.userId]
+      );
+      if (userRows.length > 0 && userRows[0].nombre_completo) {
+        receiverName = String(userRows[0].nombre_completo).trim();
+      }
+    }
+
+    const fechaLlegadaStr = new Date().toLocaleString('es-PE', { timeZone: 'America/Lima' });
+    const prevClean = rawObs
+      .replace(/^\[PEDIDO_SOLICITADO\]\s*/i, '')
+      .replace(/^\[PEDIDO_APROBADO\]\s*/i, '')
+      .replace(/^\[LLEGADA_REGISTRADA\]\s*/i, '')
+      .replace(/\[GU[ÍI]A:[^\]]+\]\s*/gi, '')
+      .replace(/\[Llegada:[^\]]+\]\s*/gi, '')
+      .trim();
+
+    const notaLlegada = String(observacionesLlegada || '').trim();
+    const newObs = `[LLEGADA_REGISTRADA] [GUÍA: ${cleanGuia}] [Llegada: ${receiverName} | ${fechaLlegadaStr}] ${prevClean}${
+      notaLlegada ? ` | Llegada puerta: ${notaLlegada}` : ''
+    }`.trim();
+
+    await pool.query('UPDATE compras SET observaciones = ?, updated_at = NOW() WHERE id = ?', [newObs, compraId]);
+
+    res.json({
+      success: true,
+      message: `Llegada física registrada con Guía "${cleanGuia}". El pedido pasó a Revisión de Productos.`,
+      estado: 'EN_REVISION',
+      numeroGuiaRemision: cleanGuia,
+      fechaLlegadaFisica: fechaLlegadaStr,
+      recibidoPuertaPor: receiverName,
+    });
+  } catch (error: any) {
+    console.error('Error al registrar llegada física:', error);
+    res.status(500).json({ success: false, message: 'Error interno al registrar llegada física.' });
+  }
+}
+
+/**
  * POST /api/compras/:id/recepcionar
  * Confirma la Recepción Física en Almacén de un pedido que estaba en estado SOLICITADO:
  * - Valida que el pedido esté pendiente ([PEDIDO_SOLICITADO])
@@ -920,13 +1039,15 @@ export async function recepcionarCompra(req: AuthenticatedRequest, res: Response
       }
     }
     const fechaRecStr = new Date().toLocaleString('es-PE', { timeZone: 'America/Lima' });
-    const cleanGuia = String(numeroGuiaRemision || '').trim().toUpperCase();
-    const cleanFactura = String(numeroFactura || '').trim().toUpperCase();
+    const prevGuiaMatch = rawObs.match(/\[GU[ÍI]A:\s*([^\]]+)\]/i);
+    const prevGuiaFromStage1 = prevGuiaMatch ? prevGuiaMatch[1].trim() : '';
+    const cleanGuia = String(numeroGuiaRemision || prevGuiaFromStage1 || '').trim();
+    const cleanFactura = String(numeroFactura || '').trim();
     const docParts: string[] = [];
     if (cleanGuia) docParts.push(`GUÍA Nº ${cleanGuia}`);
     if (cleanFactura) docParts.push(`FACTURA Nº ${cleanFactura}`);
 
-    const fallbackDocNum = String(numeroDocumentoRecepcion || codigoComprobante || '').trim().toUpperCase();
+    const fallbackDocNum = String(numeroDocumentoRecepcion || codigoComprobante || '').trim();
     const docTipoLabel = tipoDocumentoRecepcion === 'FACTURA' ? 'FACTURA' : 'GUÍA DE REMISIÓN';
     const docTag =
       docParts.length > 0
@@ -938,6 +1059,9 @@ export async function recepcionarCompra(req: AuthenticatedRequest, res: Response
     const prevCleanObs = rawObs
       .replace(/^\[PEDIDO_SOLICITADO\]\s*/i, '')
       .replace(/^\[PEDIDO_APROBADO\]\s*/i, '')
+      .replace(/^\[LLEGADA_REGISTRADA\]\s*/i, '')
+      .replace(/\[GU[ÍI]A:[^\]]+\]\s*/gi, '')
+      .replace(/\[Llegada:[^\]]+\]\s*/gi, '')
       .trim();
     const partialNote =
       itemsOmitidos.length > 0

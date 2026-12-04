@@ -148,6 +148,33 @@ export const purchaseService = {
     }
   },
 
+  async registrarLlegada(
+    id: number,
+    payload: {
+      numeroGuiaRemision: string;
+      observacionesLlegada?: string;
+    }
+  ): Promise<{
+    success: boolean;
+    estado?: string;
+    numeroGuiaRemision?: string;
+    fechaLlegadaFisica?: string;
+    recibidoPuertaPor?: string;
+    message?: string;
+  }> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/compras/${id}/registrar-llegada`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(payload),
+      });
+      return await res.json();
+    } catch (error: any) {
+      console.error('Error al registrar llegada física:', error);
+      return { success: false, message: 'Error al registrar llegada física en almacén.' };
+    }
+  },
+
   async recepcionarCompra(
     id: number,
     payload: {

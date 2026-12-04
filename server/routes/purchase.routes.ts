@@ -7,6 +7,7 @@ import {
   getCompras,
   createCompra,
   aprobarCompra,
+  registrarLlegadaCompra,
   recepcionarCompra,
   enviarOrdenCompraEmail,
   anularCompra,
@@ -29,6 +30,7 @@ router.patch('/proveedores/:id/estado', toggleProveedorEstado);
 router.get('/compras', getCompras);
 router.post('/compras', createCompra);
 router.put('/compras/:id/aprobar', aprobarCompra);
+router.post('/compras/:id/registrar-llegada', registrarLlegadaCompra);
 router.post('/compras/:id/recepcionar', recepcionarCompra);
 router.post('/compras/:id/enviar-email', enviarOrdenCompraEmail);
 router.put('/compras/:id/anular', anularCompra);

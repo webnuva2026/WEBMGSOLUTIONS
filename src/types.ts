@@ -421,11 +421,14 @@ export interface Compra {
   subtotal: number;
   igv: number;
   total: number;
-  estado: 'SOLICITADO' | 'APROBADO' | 'REGISTRADA' | 'ANULADA';
+  estado: 'SOLICITADO' | 'APROBADO' | 'EN_REVISION' | 'REGISTRADA' | 'ANULADA';
   aprobadoPor?: string;
   recepcionadoPor?: string;
   fechaRecepcion?: string;
   docFisicoRecepcion?: string;
+  numeroGuiaRemision?: string;
+  fechaLlegadaFisica?: string;
+  recibidoPuertaPor?: string;
   recepcionParcial?: boolean;
   productosOmitidos?: string[];
   motivoIncidenciaParcial?: string;

@@ -76,6 +76,14 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
     return { valid: true };
   };
 
+  // Modal Etapa 1: Registro de Llegada Física en Puerta (Guía de Remisión)
+  const [arrivalCompra, setArrivalCompra] = useState<Compra | null>(null);
+  const [arrivalGuia, setArrivalGuia] = useState<string>('');
+  const [arrivalNota, setArrivalNota] = useState<string>('');
+  const [arrivalConfirmed, setArrivalConfirmed] = useState<boolean>(false);
+  const [arrivalConfirmReject, setArrivalConfirmReject] = useState<boolean>(false);
+  const [isSubmittingArrival, setIsSubmittingArrival] = useState<boolean>(false);
+
   // Modal de vista rápida de orden
   const [detailCompra, setDetailCompra] = useState<Compra | null>(null);
 
@@ -107,7 +115,10 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
   }, [compras, isGlobalAdmin, currentUser.sucursalId, currentUser.sucursalNombre]);
 
   const pendingOrders = useMemo(
-    () => scopedCompras.filter((c) => c.estado === 'SOLICITADO' || c.estado === 'APROBADO'),
+    () =>
+      scopedCompras.filter(
+        (c) => c.estado === 'SOLICITADO' || c.estado === 'APROBADO' || c.estado === 'EN_REVISION'
+      ),
     [scopedCompras]
   );
 
@@ -142,7 +153,12 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
   const filteredCompras = useMemo(() => {
     const q = searchCode.trim().toLowerCase();
     return scopedCompras.filter((c) => {
-      if (filterStatus === 'PENDIENTES' && c.estado !== 'SOLICITADO' && c.estado !== 'APROBADO') {
+      if (
+        filterStatus === 'PENDIENTES' &&
+        c.estado !== 'SOLICITADO' &&
+        c.estado !== 'APROBADO' &&
+        c.estado !== 'EN_REVISION'
+      ) {
         return false;
       }
       if (filterStatus === 'RECIBIDOS' && c.estado !== 'REGISTRADA') {
@@ -158,11 +174,63 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
     });
   }, [scopedCompras, filterStatus, searchCode]);
 
+  const handleOpenArrivalModal = (compra: Compra) => {
+    setArrivalCompra(compra);
+    setArrivalGuia(compra.numeroGuiaRemision || '');
+    setArrivalNota('');
+    setArrivalConfirmed(false);
+    setArrivalConfirmReject(false);
+  };
+
+  const handleSubmitArrival = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!arrivalCompra) return;
+    const cleanGuia = arrivalGuia.trim();
+    if (cleanGuia.length < 2) {
+      onShowToast(
+        'Falta Guía de Remisión',
+        'Ingresa el N° de Guía de Remisión que trajo el courier o proveedor (campo libre).',
+        'warning'
+      );
+      return;
+    }
+    if (!arrivalConfirmed) {
+      onShowToast(
+        'Confirmación requerida',
+        'Marca la casilla confirmando la recepción física de las cajas/paquetes.',
+        'warning'
+      );
+      return;
+    }
+    setIsSubmittingArrival(true);
+    try {
+      const res = await purchaseService.registrarLlegada(arrivalCompra.id, {
+        numeroGuiaRemision: cleanGuia,
+        observacionesLlegada: arrivalNota.trim(),
+      });
+      if (res.success) {
+        onShowToast(
+          'Llegada Física Registrada',
+          res.message || `Orden ${arrivalCompra.codigoComprobante} lista para Revisión de Productos.`,
+          'success'
+        );
+        setArrivalCompra(null);
+        if (onRefreshData) onRefreshData();
+      } else {
+        onShowToast('Error', res.message || 'No se pudo registrar la llegada física.', 'error');
+      }
+    } catch (err: any) {
+      onShowToast('Error', err?.message || 'Fallo al conectar con el servidor.', 'error');
+    } finally {
+      setIsSubmittingArrival(false);
+    }
+  };
+
   const handleOpenVerifyModal = (compra: Compra) => {
     setVerifyingCompra(compra);
-    setComprobanteVerificado(false);
+    setComprobanteVerificado(true);
     setConfirmReject(false);
-    setNumeroGuiaRemision('');
+    setNumeroGuiaRemision(compra.numeroGuiaRemision || '');
     setNumeroFactura('');
     setObsVerificacion('');
 
@@ -235,41 +303,13 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
   const executeApproveReception = async (partialConfirmed: boolean) => {
     if (!verifyingCompra) return;
 
-    if (!comprobanteVerificado) {
-      onShowToast(
-        'Falta cotejar comprobante',
-        'Marca la casilla confirmando que el comprobante del proveedor coincide con la Orden de Compra.',
-        'warning'
-      );
-      return;
-    }
+    const cleanGuia = (numeroGuiaRemision || verifyingCompra.numeroGuiaRemision || '').trim();
+    const cleanFactura = numeroFactura.trim();
 
-    const cleanGuia = numeroGuiaRemision.trim().toUpperCase();
-    const cleanFactura = numeroFactura.trim().toUpperCase();
-    const docFormatRegex = /^[A-Z0-9]{2,6}-[0-9]{3,10}$/;
-
-    if (!cleanGuia && !cleanFactura) {
+    if (cleanFactura.length < 2) {
       onShowToast(
-        'Falta documento de llegada',
-        'Ingresa al menos el N° de Guía de Remisión (ej: T001-000492) o el N° de Factura (ej: F001-002849).',
-        'warning'
-      );
-      return;
-    }
-
-    if (cleanGuia && !docFormatRegex.test(cleanGuia)) {
-      onShowToast(
-        'Guía de Remisión inválida',
-        'El N° de Guía de Remisión debe tener formato SERIE-CORRELATIVO (ej: T001-000492 o GR01-000123).',
-        'warning'
-      );
-      return;
-    }
-
-    if (cleanFactura && !docFormatRegex.test(cleanFactura)) {
-      onShowToast(
-        'Factura inválida',
-        'El N° de Factura debe tener formato SERIE-CORRELATIVO (ej: F001-002849).',
+        'Falta N° de Factura',
+        'Ingresa el N° de Factura del proveedor (campo libre, mínimo 2 caracteres) para aprobar el ingreso al stock.',
         'warning'
       );
       return;
@@ -519,14 +559,19 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
                   </tr>
                 ) : (
                   filteredCompras.map((c) => {
-                    const isPending = c.estado === 'SOLICITADO' || c.estado === 'APROBADO';
-                    const isReceived = c.estado === 'REGISTRADA';
+                    const isWaitingArrival = c.estado === 'SOLICITADO' || c.estado === 'APROBADO';
+                    const isInReview = c.estado === 'EN_REVISION';
+                    const isPending = isWaitingArrival || isInReview;
                     const totalUnits = c.items.reduce((s, it) => s + Number(it.cantidad || 0), 0);
 
                     return (
                       <tr
                         key={c.id}
-                        className={`transition-colors ${isPending ? 'bg-amber-50/25 hover:bg-amber-50/50' : 'hover:bg-slate-50/70'
+                        className={`transition-colors ${isInReview
+                          ? 'bg-blue-50/35 hover:bg-blue-50/60'
+                          : isWaitingArrival
+                            ? 'bg-amber-50/25 hover:bg-amber-50/50'
+                            : 'hover:bg-slate-50/70'
                           }`}
                       >
                         <td className="px-5 py-3.5">
@@ -570,21 +615,30 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
                           <span
                             className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-bold ${c.estado === 'ANULADA'
                               ? 'bg-rose-100 text-rose-700'
-                              : isPending
-                                ? 'bg-amber-100 text-amber-800 border border-amber-300'
-                                : c.recepcionParcial
-                                  ? 'bg-amber-100 text-amber-900 border border-amber-300'
-                                  : 'bg-emerald-100 text-emerald-700'
+                              : isInReview
+                                ? 'bg-blue-100 text-[#00346F] border border-blue-300'
+                                : isWaitingArrival
+                                  ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                                  : c.recepcionParcial
+                                    ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                                    : 'bg-emerald-100 text-emerald-700'
                               }`}
                           >
                             {c.estado === 'ANULADA'
                               ? '❌ Rechazado / Anulado'
-                              : isPending
-                                ? '⏳ Pendiente de Verificación'
-                                : c.recepcionParcial
-                                  ? '⚠️ Recepción Parcial'
-                                  : '✅ Aprobado y en Stock'}
+                              : isInReview
+                                ? '📦 En Revisión Física'
+                                : isWaitingArrival
+                                  ? '⏳ Pendiente de Llegada'
+                                  : c.recepcionParcial
+                                    ? '⚠️ Recepción Parcial'
+                                    : '✅ Aprobado y en Stock'}
                           </span>
+                          {isInReview && c.numeroGuiaRemision && (
+                            <p className="text-[9px] text-[#00346F] font-mono font-bold mt-0.5">
+                              Guía: {c.numeroGuiaRemision}
+                            </p>
+                          )}
                           {c.recepcionParcial && c.productosOmitidos && c.productosOmitidos.length > 0 && (
                             <p className="text-[9px] text-rose-700 font-bold mt-0.5 max-w-[170px] mx-auto truncate" title={`No ingresó: ${c.productosOmitidos.join(', ')}`}>
                               No ingresó: {c.productosOmitidos.join(', ')}
@@ -598,14 +652,24 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
                         </td>
                         <td className="px-5 py-3.5 text-right">
                           <div className="flex items-center justify-end gap-1.5">
-                            {isPending && !readOnly && (
+                            {isWaitingArrival && !readOnly && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenArrivalModal(c)}
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-[#00346F] px-3 py-1.5 text-[11px] font-bold text-white shadow-xs hover:bg-[#004A99] transition cursor-pointer"
+                              >
+                                <Package className="h-3.5 w-3.5" />
+                                Registrar Llegada
+                              </button>
+                            )}
+                            {isInReview && !readOnly && (
                               <button
                                 type="button"
                                 onClick={() => handleOpenVerifyModal(c)}
                                 className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white shadow-xs hover:bg-emerald-700 transition cursor-pointer"
                               >
                                 <ClipboardCheck className="h-3.5 w-3.5" />
-                                Verificar y Aprobar
+                                Revisión de Productos
                               </button>
                             )}
                             <button
@@ -628,7 +692,176 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
         </div>
       </div>
 
-      {/* ─── MODAL DE VERIFICACIÓN FÍSICA Y COTEJO CONTRA ORDEN DE COMPRA ─── */}
+      {/* ─── MODAL ETAPA 1: LLEGADA FÍSICA EN PUERTA (GUÍA DE REMISIÓN) ─── */}
+      {arrivalCompra && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs animate-in fade-in">
+          <div className="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+            <div className="flex items-center justify-between bg-gradient-to-r from-[#00346F] to-[#004A99] p-5 text-white">
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/15">
+                  <Package className="h-5 w-5" />
+                </div>
+                <div>
+                  <span className="text-[10px] font-black uppercase tracking-wider text-blue-200">
+                    Etapa 1 • Recepción en Puerta de Almacén
+                  </span>
+                  <h3 className="text-base font-black">
+                    Registrar Llegada de {arrivalCompra.codigoComprobante}
+                  </h3>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setArrivalCompra(null)}
+                className="rounded-lg p-1 text-white/80 hover:bg-white/10 hover:text-white cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitArrival} className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
+              <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-4 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-black text-[#00346F] flex items-center gap-1.5 text-xs">
+                    <ShieldCheck className="h-4 w-4" />
+                    1. Cotejo de Pedido a Proveedor
+                  </span>
+                  <span className="font-mono font-black text-xs bg-[#00346F] text-white px-2.5 py-0.5 rounded-lg">
+                    {arrivalCompra.codigoComprobante}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] text-slate-700 bg-white p-3 rounded-lg border border-blue-100">
+                  <div>
+                    <span className="text-slate-400 font-bold uppercase text-[10px] block">Proveedor</span>
+                    <strong className="text-slate-900">{arrivalCompra.proveedorRazonSocial}</strong>
+                    <span className="block font-mono text-slate-500">RUC: {arrivalCompra.proveedorRuc}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 font-bold uppercase text-[10px] block">Sede Receptora</span>
+                    <strong className="text-[#00346F]">{arrivalCompra.sucursalDestino}</strong>
+                    <span className="block text-slate-500">
+                      {arrivalCompra.items.reduce((s, it) => s + Number(it.cantidad || 0), 0)} un. ({arrivalCompra.items.length} prod.)
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    N° Guía de Remisión * <span className="font-normal text-slate-400">(Campo libre según courier/proveedor)</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={arrivalGuia}
+                    onChange={(e) => setArrivalGuia(e.target.value)}
+                    placeholder="Ej. T001000491, GR-2026-845, OLVA-9921..."
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-mono font-bold text-slate-800 focus:border-[#00346F] outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    Observación de llegada / Estado de cajas <span className="font-normal text-slate-400">(Opcional)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={arrivalNota}
+                    onChange={(e) => setArrivalNota(e.target.value)}
+                    placeholder="Ej. 2 cajas selladas recibidas por agencia..."
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-slate-800 focus:border-[#00346F] outline-none"
+                  />
+                </div>
+
+                <label className="flex items-start gap-2.5 rounded-xl bg-blue-50/70 p-3 border border-blue-200 cursor-pointer hover:bg-blue-50">
+                  <input
+                    type="checkbox"
+                    checked={arrivalConfirmed}
+                    onChange={(e) => setArrivalConfirmed(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded text-[#00346F] focus:ring-0"
+                  />
+                  <span className="font-bold text-slate-800 leading-snug">
+                    Confirmo que se recibió físicamente la caja/paquete de la Orden{' '}
+                    <span className="font-mono text-[#00346F]">{arrivalCompra.codigoComprobante}</span> el día{' '}
+                    <span className="text-[#00346F]">
+                      {new Date().toLocaleDateString('es-PE', { timeZone: 'America/Lima' })}
+                    </span>.
+                  </span>
+                </label>
+              </div>
+
+              {arrivalConfirmReject && (
+                <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 space-y-2">
+                  <p className="font-bold text-rose-800 text-[11px]">
+                    ¿Rechazar y anular la orden {arrivalCompra.codigoComprobante}? No se ingresará al almacén.
+                  </p>
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setArrivalConfirmReject(false)}
+                      className="rounded-lg bg-white border border-slate-300 px-3 py-1 text-[11px] font-bold text-slate-600 cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onAnularCompra(arrivalCompra.id);
+                        setArrivalCompra(null);
+                        setArrivalConfirmReject(false);
+                        if (onRefreshData) onRefreshData();
+                      }}
+                      className="rounded-lg bg-rose-600 px-3 py-1 text-[11px] font-black text-white hover:bg-rose-700 cursor-pointer"
+                    >
+                      Sí, Rechazar Entrega
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-4">
+                <button
+                  type="button"
+                  onClick={() => setArrivalConfirmReject(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                >
+                  <XCircle className="h-4 w-4" />
+                  No Procede
+                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setArrivalCompra(null)}
+                    className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSubmittingArrival || !arrivalConfirmed || arrivalGuia.trim().length < 2}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#00346F] px-4 py-2 text-xs font-black text-white shadow-md hover:bg-[#004A99] disabled:opacity-50 cursor-pointer"
+                  >
+                    {isSubmittingArrival ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        Guardando...
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="h-4 w-4" />
+                        Confirmar Llegada Física
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ─── MODAL ETAPA 2: REVISIÓN DE PRODUCTOS, FACTURA Y SERIES ─── */}
       {verifyingCompra && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs animate-in fade-in">
           <div className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
@@ -640,10 +873,10 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
                 </div>
                 <div>
                   <span className="text-[10px] font-black uppercase tracking-wider text-emerald-200">
-                    Verificación Física en Almacén
+                    Etapa 2 • Revisión Física de Productos y Factura
                   </span>
                   <h3 className="text-base font-black">
-                    Cotejar Orden {verifyingCompra.codigoComprobante} y Sumar al Stock
+                    Revisar Orden {verifyingCompra.codigoComprobante} y Sumar al Stock
                   </h3>
                 </div>
               </div>
@@ -657,85 +890,65 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
             </div>
 
             <form onSubmit={handleApproveReception} className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
-              {/* Paso 1: Cotejo contra la Orden de Compra enviada al correo del proveedor */}
-              <div className="rounded-xl border-2 border-blue-200 bg-blue-50/60 p-4 space-y-3">
-                <div className="flex items-center justify-between">
+              {/* Resumen de llegada física registrada en Etapa 1 */}
+              <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-3.5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-black text-[#00346F] flex items-center gap-1.5 text-xs">
                     <ShieldCheck className="h-4 w-4" />
-                    1. Cotejo con el Comprobante del Proveedor
+                    Llegada Física Registrada (Etapa 1)
                   </span>
                   <span className="font-mono font-black text-xs bg-[#00346F] text-white px-2.5 py-0.5 rounded-lg">
                     {verifyingCompra.codigoComprobante}
                   </span>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] text-slate-700 bg-white p-3 rounded-lg border border-blue-100">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] text-slate-700 bg-white p-2.5 rounded-lg border border-blue-100">
                   <div>
-                    <span className="text-slate-400 font-bold uppercase text-[10px] block">Proveedor</span>
+                    <span className="text-slate-400 font-bold uppercase text-[9px] block">Proveedor</span>
                     <strong className="text-slate-900">{verifyingCompra.proveedorRazonSocial}</strong>
-                    <span className="block font-mono text-slate-500">RUC: {verifyingCompra.proveedorRuc}</span>
                   </div>
                   <div>
-                    <span className="text-slate-400 font-bold uppercase text-[10px] block">Sede Receptora</span>
-                    <strong className="text-[#00346F]">{verifyingCompra.sucursalDestino}</strong>
-                    <span className="block text-slate-500">
-                      Total Orden: <strong>S/ {verifyingCompra.total.toFixed(2)}</strong>
-                    </span>
+                    <span className="text-slate-400 font-bold uppercase text-[9px] block">Guía de Remisión</span>
+                    <strong className="font-mono text-[#00346F]">
+                      {verifyingCompra.numeroGuiaRemision || numeroGuiaRemision || '—'}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 font-bold uppercase text-[9px] block">Sede / Total</span>
+                    <strong className="text-slate-800">{verifyingCompra.sucursalDestino}</strong>
+                    <span className="block text-[10px] text-slate-500">S/ {verifyingCompra.total.toFixed(2)}</span>
                   </div>
                 </div>
-                <label className="flex items-start gap-2.5 rounded-xl bg-white p-3 border border-blue-200 cursor-pointer hover:bg-blue-50/40">
-                  <input
-                    type="checkbox"
-                    checked={comprobanteVerificado}
-                    onChange={(e) => setComprobanteVerificado(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 rounded text-emerald-600 focus:ring-0"
-                  />
-                  <span className="font-bold text-slate-800 leading-snug">
-                    Confirmo que el comprobante que trajo el proveedor coincide exactamente con la Orden de Compra{' '}
-                    <span className="font-mono text-[#00346F]">{verifyingCompra.codigoComprobante}</span> y los productos recibidos físicamente.
-                  </span>
-                </label>
               </div>
 
-              {/* Paso 2: Documentos físicos de llegada separados (Guía de Remisión + Factura) */}
+              {/* Factura del Proveedor (campo libre) + Nota */}
               <div className="space-y-2">
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
                     <label className="block font-bold text-slate-700 mb-1">
-                      N° Guía de Remisión <span className="font-normal text-slate-400">(Traslado)</span>
+                      N° Factura del Proveedor * <span className="font-normal text-slate-400">(Campo libre)</span>
                     </label>
                     <input
                       type="text"
-                      value={numeroGuiaRemision}
-                      onChange={(e) => setNumeroGuiaRemision(e.target.value.toUpperCase())}
-                      placeholder="Ej. T001-000492"
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono font-bold uppercase text-slate-800 focus:border-emerald-600 outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">
-                      N° Factura del Proveedor <span className="font-normal text-slate-400">(Pago)</span>
-                    </label>
-                    <input
-                      type="text"
+                      required
                       value={numeroFactura}
-                      onChange={(e) => setNumeroFactura(e.target.value.toUpperCase())}
-                      placeholder="Ej. F001-002849"
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono font-bold uppercase text-slate-800 focus:border-emerald-600 outline-none"
+                      onChange={(e) => setNumeroFactura(e.target.value)}
+                      placeholder="Ej. FACT_59222662182, F001-002849..."
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono font-bold text-slate-800 focus:border-emerald-600 outline-none"
                     />
                   </div>
                   <div>
-                    <label className="block font-bold text-slate-700 mb-1">Conformidad / Nota</label>
+                    <label className="block font-bold text-slate-700 mb-1">Conformidad / Nota de Revisión</label>
                     <input
                       type="text"
                       value={obsVerificacion}
                       onChange={(e) => setObsVerificacion(e.target.value)}
-                      placeholder="Empaques conformes..."
+                      placeholder="Empaques y unidades conformes..."
                       className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-slate-800 focus:border-emerald-600 outline-none"
                     />
                   </div>
                 </div>
                 <p className="text-[10px] text-slate-500">
-                  Registra la <strong>Guía de Remisión</strong> (sustenta el traslado físico), la <strong>Factura</strong> (comprobante tributario), o <strong>ambos</strong> si llegaron juntos. Al menos uno es obligatorio.
+                  Verifica las unidades recibidas contra la factura del proveedor y registra las series en los productos que aplique.
                 </p>
               </div>
 
@@ -1021,7 +1234,7 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
                   </button>
                   <button
                     type="submit"
-                    disabled={isSubmitting || !comprobanteVerificado}
+                    disabled={isSubmitting || numeroFactura.trim().length < 2}
                     className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-black text-white shadow-md hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
                   >
                     {isSubmitting ? (
