@@ -417,19 +417,6 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
                   </div>
                 )}
 
-                <div className="py-1 border-b border-slate-100">
-                  <button
-                    onClick={() => {
-                      setShowUserMenu(false);
-                      setShow2FAModal(true);
-                    }}
-                    className="w-full flex items-center gap-2 px-3 py-2 text-xs text-[#00346F] hover:bg-blue-50 rounded-lg text-left font-semibold cursor-pointer"
-                  >
-                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                    Seguridad 2FA (App / Correo)
-                  </button>
-                </div>
-
                 <div className="pt-1">
                   <button
                     onClick={() => {
