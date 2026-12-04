@@ -14,8 +14,11 @@ try {
 // Asegurar carga inmediata de variables de entorno
 dotenv.config();
 
-// URL del Puente HTTPS (Puerto 443) en Google Apps Script (webnuva@gmail.com) para saltar bloqueos de puertos SMTP en Render Free Tier
+// Puentes HTTPS (Puerto 443) en Google Apps Script para saltar bloqueos de puertos SMTP en Render Free Tier
+// Principal: cachay35.78@gmail.com | Respaldo automático: webnuva@gmail.com (200 correos/día combinados)
 const DEFAULT_GOOGLE_MAIL_BRIDGE_URL =
+  'https://script.google.com/macros/s/AKfycbz1Md52XscAjFKcPoe75IODwwHU-2OOJzjdSZs4F07aDS_1bntV9gVnoZ7bA0ISNYPF/exec';
+const FALLBACK_GOOGLE_MAIL_BRIDGE_URL =
   'https://script.google.com/macros/s/AKfycbyr0WYIKEvVZbA1WmlN24OIATYOxQEkSEIlMT02dDPCKnVeXlhh_6vz40fdQQt9zY-6yg/exec';
 
 let runtimeMailBridgeUrl: string = process.env.GOOGLE_MAIL_BRIDGE_URL || DEFAULT_GOOGLE_MAIL_BRIDGE_URL;
@@ -100,18 +103,63 @@ export async function dispatchEmail(mailOptions: {
 }): Promise<void> {
   const bridgeUrl = getRuntimeMailBridgeUrl();
 
-  // 1. PRIORIDAD 1: Puente HTTPS por Puerto 443 (Google Apps Script Web App)
+  // 0. PRIORIDAD 0: API HTTP Brevo (Puerto 443, 300 correos/día gratis) si existe BREVO_API_KEY
+  if (process.env.BREVO_API_KEY) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 10000);
+    try {
+      const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'api-key': process.env.BREVO_API_KEY,
+        },
+        signal: controller.signal,
+        body: JSON.stringify({
+          sender: {
+            name: 'MG Solutions Group S.A.C.',
+            email: process.env.BREVO_SENDER_EMAIL || 'mgsolutionsg@gmail.com',
+          },
+          to: [{ email: mailOptions.to }],
+          subject: mailOptions.subject,
+          htmlContent: mailOptions.html,
+          textContent: mailOptions.text || '',
+        }),
+      });
+      clearTimeout(timeoutId);
+      if (response.ok) {
+        console.log(`✅ Correo enviado vía Brevo HTTPS API (Puerto 443) a ${mailOptions.to}`);
+        return;
+      }
+      console.warn(`⚠️ Brevo API devolvió HTTP ${response.status}`);
+    } catch (brevoErr: any) {
+      clearTimeout(timeoutId);
+      console.warn('⚠️ Error en Brevo API:', brevoErr?.message);
+    }
+  }
+
+  // 1. PRIORIDAD 1: Puentes HTTPS por Puerto 443 (Google Apps Script Web App) con failover automático
   // Usa redirect: 'manual' + GET explícito al Location devuelto por el 302 de Google Apps Script
-  // para evitar bloqueos/timeouts de undici al seguir redirecciones POST -> GET automáticamente.
+  const envBridges = (process.env.GOOGLE_MAIL_BRIDGE_URLS || '')
+    .split(',')
+    .map((u) => u.trim())
+    .filter(Boolean);
   const bridgeUrlsToTry = Array.from(
-    new Set([bridgeUrl, DEFAULT_GOOGLE_MAIL_BRIDGE_URL].filter((u) => u && u.startsWith('https://')))
+    new Set(
+      [
+        DEFAULT_GOOGLE_MAIL_BRIDGE_URL,
+        ...envBridges,
+        bridgeUrl,
+        FALLBACK_GOOGLE_MAIL_BRIDGE_URL,
+      ].filter((u) => u && u.startsWith('https://'))
+    )
   );
 
   for (const targetBridgeUrl of bridgeUrlsToTry) {
     const MAX_BRIDGE_ATTEMPTS = 2;
     for (let attempt = 1; attempt <= MAX_BRIDGE_ATTEMPTS; attempt++) {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 15000);
+      const timeoutId = setTimeout(() => controller.abort(), 12000);
       try {
         const hop1 = await fetch(targetBridgeUrl, {
           method: 'POST',
@@ -152,10 +200,15 @@ export async function dispatchEmail(mailOptions: {
             console.log(`✅ Correo enviado vía HTTPS Bridge (intento ${attempt}) a ${mailOptions.to}`);
             return;
           }
+          const errStr = String(resData?.error || rawText || '').toLowerCase();
           console.warn(
             `⚠️ HTTPS Bridge respondió HTTP ${finalRes.status} sin success=true (intento ${attempt}/${MAX_BRIDGE_ATTEMPTS}):`,
             rawText.slice(0, 180)
           );
+          // Si el puente alcanzó su cuota diaria, saltar inmediatamente al siguiente puente de respaldo
+          if (errStr.includes('demasiadas veces') || errStr.includes('too many times')) {
+            break;
+          }
         } else {
           console.warn(
             `⚠️ HTTPS Bridge devolvió HTTP ${finalRes.status} (intento ${attempt}/${MAX_BRIDGE_ATTEMPTS})`
@@ -169,11 +222,11 @@ export async function dispatchEmail(mailOptions: {
         );
       }
       if (attempt < MAX_BRIDGE_ATTEMPTS) {
-        await new Promise((r) => setTimeout(r, 600));
+        await new Promise((r) => setTimeout(r, 500));
       }
     }
   }
-  console.warn('⚠️ HTTPS Bridge agotó reintentos, pasando a Resend / SMTP IPv4 directo...');
+  console.warn('⚠️ HTTPS Bridges agotaron reintentos, pasando a Resend / SMTP IPv4 directo...');
 
   // 2. PRIORIDAD 2: API HTTP Resend (Puerto 443) si existe RESEND_API_KEY
   if (process.env.RESEND_API_KEY) {
