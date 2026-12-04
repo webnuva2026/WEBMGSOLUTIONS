@@ -461,16 +461,6 @@ export const ClientsManagementView: React.FC<ClientsManagementViewProps> = ({
         </div>
 
         <div className="flex flex-wrap gap-2">
-          {(
-            <button
-              onClick={() => handleSearchByDoc(search)}
-              className="bg-white border border-[#00346F] text-[#00346F] hover:bg-[#EFF4FF] px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-sm transition-all"
-              title="Buscar por RUC/DNI"
-            >
-              <FileText className="w-4 h-4" />
-              Buscar por Doc.
-            </button>
-          )}
           <button
             onClick={handleOpenNew}
             className="bg-[#00346F] hover:bg-[#004A99] text-white px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-sm transition-all"
