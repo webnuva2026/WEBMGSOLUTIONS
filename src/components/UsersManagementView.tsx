@@ -1189,13 +1189,6 @@ export const UsersManagementView: React.FC<UsersManagementViewProps> = ({
                                 </button>
                               )}
                               <button
-                                onClick={() => handleResetPassword(u)}
-                                className="p-1.5 hover:bg-slate-100 text-slate-500 hover:text-amber-600 rounded-lg transition-colors"
-                                title="Restablecer Contraseña"
-                              >
-                                <KeyRound className="w-3.5 h-3.5" />
-                              </button>
-                              <button
                                 onClick={() => handleOpenEditUser(u)}
                                 className="px-2.5 py-1.5 bg-[#EFF4FF] hover:bg-[#00346F] hover:text-white text-[#00346F] rounded-lg text-xs font-semibold flex items-center gap-1 transition-colors"
                                 title="Editar Usuario y Permisos"
