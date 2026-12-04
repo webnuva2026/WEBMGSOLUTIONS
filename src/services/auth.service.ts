@@ -6,6 +6,11 @@ export interface LoginResponse {
   success: boolean;
   message?: string;
   code?: string;
+  requires2FA?: boolean;
+  method?: 'EMAIL' | 'TOTP';
+  challengeToken?: string;
+  maskedEmail?: string;
+  emailSimulated?: boolean;
   fechaVigencia?: string;
   solicitudRenovacion?: boolean;
   email?: string;
@@ -20,6 +25,7 @@ export interface LoginResponse {
     requiereCambioPassword?: boolean;
     sucursalId?: number | null;
     sucursalNombre?: string | null;
+    twoFactorMethod?: 'EMAIL' | 'TOTP';
   };
 }
 
@@ -221,6 +227,98 @@ export const authService = {
     } catch (error) {
       console.error('Error en solicitarRenovacion:', error);
       return { success: false, message: 'Error conectando con el servidor para solicitar renovación.' };
+    }
+  },
+
+  async verificarTwoFactor(challengeToken: string, codigo: string): Promise<LoginResponse> {
+    try {
+      const response = await fetch(`${API_BASE_URL}/auth/2fa/verificar`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ challengeToken, codigo: codigo.trim() }),
+      });
+      const data: LoginResponse = await response.json();
+      if (response.ok && data.success && data.token && data.user) {
+        this.setToken(data.token);
+        this.setStoredUser(data.user);
+      }
+      return data;
+    } catch (error) {
+      console.error('Error en verificarTwoFactor:', error);
+      return { success: false, message: 'Error conectando con el servidor para verificar el código.' };
+    }
+  },
+
+  async reenviarTwoFactor(challengeToken: string): Promise<{ success: boolean; method?: 'EMAIL' | 'TOTP'; maskedEmail?: string; message?: string }> {
+    try {
+      const response = await fetch(`${API_BASE_URL}/auth/2fa/reenviar`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ challengeToken }),
+      });
+      return await response.json();
+    } catch (error) {
+      console.error('Error en reenviarTwoFactor:', error);
+      return { success: false, message: 'Error al reenviar el código de verificación.' };
+    }
+  },
+
+  async getTwoFactorStatus(): Promise<{ success: boolean; twoFactorMethod?: 'EMAIL' | 'TOTP'; hasTotpConfigured?: boolean; maskedEmail?: string; message?: string }> {
+    const token = this.getToken();
+    if (!token) return { success: false, message: 'No autenticado.' };
+    try {
+      const response = await fetch(`${API_BASE_URL}/auth/2fa/estado`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      return await response.json();
+    } catch {
+      return { success: false, message: 'Error consultando estado 2FA.' };
+    }
+  },
+
+  async iniciarConfiguracionTotp(): Promise<{ success: boolean; secret?: string; otpauthUri?: string; message?: string }> {
+    const token = this.getToken();
+    if (!token) return { success: false, message: 'No autenticado.' };
+    try {
+      const response = await fetch(`${API_BASE_URL}/auth/2fa/totp/iniciar`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      return await response.json();
+    } catch {
+      return { success: false, message: 'Error generando clave QR.' };
+    }
+  },
+
+  async confirmarConfiguracionTotp(secret: string, codigo: string): Promise<{ success: boolean; twoFactorMethod?: 'TOTP'; message?: string }> {
+    const token = this.getToken();
+    if (!token) return { success: false, message: 'No autenticado.' };
+    try {
+      const response = await fetch(`${API_BASE_URL}/auth/2fa/totp/confirmar`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ secret, codigo: codigo.trim() }),
+      });
+      return await response.json();
+    } catch {
+      return { success: false, message: 'Error confirmando App Autenticadora.' };
+    }
+  },
+
+  async cambiarTwoFactorAEmail(): Promise<{ success: boolean; twoFactorMethod?: 'EMAIL'; message?: string }> {
+    const token = this.getToken();
+    if (!token) return { success: false, message: 'No autenticado.' };
+    try {
+      const response = await fetch(`${API_BASE_URL}/auth/2fa/usar-email`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      return await response.json();
+    } catch {
+      return { success: false, message: 'Error cambiando a Correo OTP.' };
     }
   },
 };

@@ -1,7 +1,17 @@
 import { Request, Response } from 'express';
 import { pool } from '../config/db';
-import { comparePassword, decryptSensitiveData, maskPhone } from '../utils/security';
+import { comparePassword, encryptSensitiveData, decryptSensitiveData, maskPhone } from '../utils/security';
 import { generateToken } from '../utils/jwt';
+import { dispatchEmail } from '../utils/mailer';
+import {
+  generateTotpSecret,
+  buildTotpUri,
+  verifyTotpCode,
+  generateEmailOtpCode,
+  generateChallengeToken,
+  hashOtpCode,
+  maskEmail,
+} from '../utils/totp';
 import { AuthenticatedRequest } from '../middlewares/auth';
 import { RowDataPacket, ResultSetHeader } from 'mysql2';
 
@@ -9,6 +19,157 @@ import { RowDataPacket, ResultSetHeader } from 'mysql2';
 const MAX_LOGIN_ATTEMPTS = 5;
 // Duración del bloqueo por intentos fallidos (en minutos)
 const LOCKOUT_DURATION_MINUTES = 15;
+// Máximo de intentos para un código 2FA
+const MAX_2FA_ATTEMPTS = 5;
+// Vigencia del reto 2FA (en minutos)
+const TWO_FACTOR_TTL_MINUTES = 5;
+
+let twoFactorSchemaReady = false;
+async function ensureTwoFactorSchema(): Promise<void> {
+  if (twoFactorSchemaReady) return;
+  try {
+    const cols: { name: string; ddl: string }[] = [
+      { name: 'two_factor_method', ddl: "ADD COLUMN two_factor_method VARCHAR(20) NOT NULL DEFAULT 'EMAIL'" },
+      { name: 'two_factor_secret', ddl: 'ADD COLUMN two_factor_secret VARCHAR(255) NULL' },
+    ];
+    for (const col of cols) {
+      const [exists] = await pool.query<RowDataPacket[]>(
+        `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'usuarios' AND COLUMN_NAME = ?`,
+        [col.name]
+      );
+      if (exists.length === 0) {
+        await pool.query(`ALTER TABLE usuarios ${col.ddl}`);
+      }
+    }
+
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS auth_two_factor_challenges (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        challenge_token VARCHAR(128) NOT NULL UNIQUE,
+        usuario_id INT NOT NULL,
+        method VARCHAR(20) NOT NULL DEFAULT 'EMAIL',
+        code_hash VARCHAR(128) NULL,
+        intentos INT NOT NULL DEFAULT 0,
+        usado TINYINT(1) NOT NULL DEFAULT 0,
+        expira_en DATETIME NOT NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_2fa_user (usuario_id),
+        INDEX idx_2fa_expira (expira_en)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+    twoFactorSchemaReady = true;
+  } catch (err) {
+    console.warn('ensureTwoFactorSchema warning:', err);
+  }
+}
+ensureTwoFactorSchema();
+
+/**
+ * Envía el código OTP de 6 dígitos al correo del usuario con timeout seguro de 6s
+ */
+async function sendTwoFactorEmailCode(toEmail: string, nombreCompleto: string, codigo: string): Promise<{ sent: boolean; simulated?: boolean }> {
+  const fromEmail = process.env.EMAIL_FROM || 'MG Solutions <mgsolutionsg@gmail.com>';
+  const html = `
+    <div style="font-family: Arial, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 14px; background-color: #ffffff;">
+      <div style="text-align: center; margin-bottom: 18px;">
+        <h2 style="color: #00346F; margin: 0;">MG SOLUTIONS GROUP S.A.C.</h2>
+        <p style="color: #64748b; font-size: 12px; margin: 4px 0 0 0;">Verificación de Doble Factor (2FA)</p>
+      </div>
+      <p style="font-size: 14px; color: #334155;">Hola <strong>${nombreCompleto}</strong>,</p>
+      <p style="font-size: 13px; color: #475569; line-height: 1.5;">
+        Usa el siguiente código de verificación de 6 dígitos para completar tu inicio de sesión en el sistema ERP:
+      </p>
+      <div style="text-align: center; margin: 22px 0;">
+        <span style="display: inline-block; font-family: 'Courier New', monospace; font-size: 32px; font-weight: 900; letter-spacing: 8px; color: #00346F; background: #EFF4FF; border: 2px solid #BFDBFE; border-radius: 12px; padding: 14px 26px;">
+          ${codigo}
+        </span>
+      </div>
+      <p style="font-size: 12px; color: #64748b; text-align: center;">
+        Este código expira en <strong>${TWO_FACTOR_TTL_MINUTES} minutos</strong> y es de un solo uso.<br/>
+        Si no solicitaste este acceso, ignora este mensaje y cambia tu contraseña.
+      </p>
+    </div>
+  `;
+
+  try {
+    const result = await Promise.race([
+      dispatchEmail({
+        from: fromEmail,
+        to: toEmail,
+        subject: `🔐 Código de verificación 2FA: ${codigo} - MG Solutions ERP`,
+        html,
+      }),
+      new Promise<{ sent: boolean; simulated: boolean }>((resolve) =>
+        setTimeout(() => resolve({ sent: false, simulated: true }), 6000)
+      ),
+    ]);
+    return { sent: Boolean((result as any)?.sent), simulated: Boolean((result as any)?.simulated) };
+  } catch (err) {
+    console.warn('Error enviando correo 2FA:', err);
+    return { sent: false, simulated: true };
+  }
+}
+
+/**
+ * Emite el JWT, registra la sesión en auditoría y construye la respuesta de usuario autenticado
+ */
+async function issueAuthenticatedSession(user: RowDataPacket, req: Request) {
+  await pool.query(
+    'UPDATE usuarios SET intentos_fallidos = 0, bloqueado_hasta = NULL, ultimo_acceso = NOW() WHERE id = ?',
+    [user.id]
+  );
+
+  let modulosPermitidos: string[] = [];
+  if (user.modulos_predeterminados) {
+    modulosPermitidos = typeof user.modulos_predeterminados === 'string'
+      ? JSON.parse(user.modulos_predeterminados)
+      : user.modulos_predeterminados;
+  }
+
+  const tokenPayload = {
+    userId: user.id,
+    username: user.username,
+    nombreCompleto: user.nombre_completo,
+    rol: user.rol_codigo,
+    sucursalId: user.sucursal_id,
+  };
+  const token = generateToken(tokenPayload);
+
+  const ip = req.ip || req.socket.remoteAddress || '127.0.0.1';
+  const userAgent = req.headers['user-agent'] || '';
+  const expiraEn = new Date(Date.now() + 2 * 60 * 60 * 1000); // 2 horas
+
+  await pool.query<ResultSetHeader>(
+    `INSERT INTO sesiones_tokens (usuario_id, token_hash, ip_origen, user_agent, expira_en)
+     VALUES (?, ?, ?, ?, ?)`,
+    [user.id, token.slice(-32), ip, userAgent.slice(0, 255), expiraEn]
+  );
+
+  const telefonoDescifrado = user.telefono_cifrado
+    ? decryptSensitiveData(user.telefono_cifrado)
+    : null;
+
+  return {
+    token,
+    user: {
+      id: user.id,
+      username: user.username,
+      nombreCompleto: user.nombre_completo,
+      email: user.email,
+      telefono: telefonoDescifrado,
+      telefonoEnmascarado: telefonoDescifrado ? maskPhone(telefonoDescifrado) : null,
+      rol: user.rol_codigo,
+      rolNombre: user.rol_nombre,
+      avatar: user.avatar_url,
+      sucursalId: user.sucursal_id,
+      sucursalNombre: user.sucursal_nombre,
+      modulosPermitidos,
+      requiereCambioPassword: Boolean(user.requiere_cambio_password),
+      twoFactorMethod: (user.two_factor_method === 'TOTP' && user.two_factor_secret ? 'TOTP' : 'EMAIL') as 'EMAIL' | 'TOTP',
+    },
+  };
+}
 
 /**
  * POST /api/auth/login
@@ -40,6 +201,8 @@ export async function login(req: Request, res: Response): Promise<void> {
       return;
     }
 
+    await ensureTwoFactorSchema();
+
     // Buscar usuario estrictamente por correo electrónico (parametrizado contra inyección SQL)
     const [users] = await pool.query<RowDataPacket[]>(
       `SELECT u.id, u.username, u.password_hash, u.nombre_completo, u.email,
@@ -47,6 +210,7 @@ export async function login(req: Request, res: Response): Promise<void> {
               e.nombre AS estado, u.avatar_url, u.sucursal_id,
               u.requiere_cambio_password, u.intentos_fallidos, u.bloqueado_hasta,
               u.fecha_vigencia, u.solicitud_renovacion, u.fecha_solicitud_renovacion,
+              COALESCE(u.two_factor_method, 'EMAIL') AS two_factor_method, u.two_factor_secret,
               r.codigo AS rol_codigo, r.nombre AS rol_nombre, r.modulos_predeterminados,
               s.nombre AS sucursal_nombre
        FROM usuarios u
@@ -160,66 +324,59 @@ export async function login(req: Request, res: Response): Promise<void> {
       return;
     }
 
-    // Login exitoso: resetear intentos fallidos
+    // Credenciales válidas: resetear intentos fallidos e iniciar reto obligatorio de Doble Factor (2FA)
     await pool.query(
-      'UPDATE usuarios SET intentos_fallidos = 0, bloqueado_hasta = NULL, ultimo_acceso = NOW() WHERE id = ?',
+      'UPDATE usuarios SET intentos_fallidos = 0, bloqueado_hasta = NULL WHERE id = ?',
       [user.id]
     );
 
-    // Obtener los módulos permitidos directamente del rol
-    let modulosPermitidos: string[] = [];
-    if (user.modulos_predeterminados) {
-      modulosPermitidos = typeof user.modulos_predeterminados === 'string'
-        ? JSON.parse(user.modulos_predeterminados)
-        : user.modulos_predeterminados;
-    }
+    const activeMethod: 'EMAIL' | 'TOTP' =
+      user.two_factor_method === 'TOTP' && user.two_factor_secret ? 'TOTP' : 'EMAIL';
+    const challengeToken = generateChallengeToken();
 
-    // Generar Token JWT firmado
-    const tokenPayload = {
-      userId: user.id,
-      username: user.username,
-      nombreCompleto: user.nombre_completo,
-      rol: user.rol_codigo,
-      sucursalId: user.sucursal_id,
-    };
-    const token = generateToken(tokenPayload);
-
-    // Registrar sesión en tabla de auditoría
-    const ip = req.ip || req.socket.remoteAddress || '127.0.0.1';
-    const userAgent = req.headers['user-agent'] || '';
-    const expiraEn = new Date(Date.now() + 2 * 60 * 60 * 1000); // 2 horas
-
-    await pool.query<ResultSetHeader>(
-      `INSERT INTO sesiones_tokens (usuario_id, token_hash, ip_origen, user_agent, expira_en)
-       VALUES (?, ?, ?, ?, ?)`,
-      [user.id, token.slice(-32), ip, userAgent.slice(0, 255), expiraEn]
+    // Invalidar retos previos no usados del mismo usuario
+    await pool.query(
+      'UPDATE auth_two_factor_challenges SET usado = 1 WHERE usuario_id = ? AND usado = 0',
+      [user.id]
     );
 
-    // Desencriptar teléfono para la respuesta (si existe)
-    const telefonoDescifrado = user.telefono_cifrado
-      ? decryptSensitiveData(user.telefono_cifrado)
-      : null;
+    let codeHash: string | null = null;
+    let emailSimulated = false;
 
-    // Respuesta segura: NUNCA se expone password_hash ni datos cifrados en crudo
+    if (activeMethod === 'EMAIL') {
+      const otpCode = generateEmailOtpCode();
+      codeHash = hashOtpCode(otpCode);
+
+      await pool.query(
+        `INSERT INTO auth_two_factor_challenges (challenge_token, usuario_id, method, code_hash, intentos, usado, expira_en)
+         VALUES (?, ?, 'EMAIL', ?, 0, 0, DATE_ADD(NOW(), INTERVAL ? MINUTE))`,
+        [challengeToken, user.id, codeHash, TWO_FACTOR_TTL_MINUTES]
+      );
+
+      const mailRes = await sendTwoFactorEmailCode(user.email, user.nombre_completo, otpCode);
+      emailSimulated = Boolean(mailRes.simulated);
+      if (process.env.NODE_ENV === 'development' || emailSimulated) {
+        console.log(`[2FA-EMAIL-OTP] Usuario: ${user.email} | Código: ${otpCode}`);
+      }
+    } else {
+      await pool.query(
+        `INSERT INTO auth_two_factor_challenges (challenge_token, usuario_id, method, code_hash, intentos, usado, expira_en)
+         VALUES (?, ?, 'TOTP', NULL, 0, 0, DATE_ADD(NOW(), INTERVAL ? MINUTE))`,
+        [challengeToken, user.id, TWO_FACTOR_TTL_MINUTES]
+      );
+    }
+
     res.json({
       success: true,
-      message: `Bienvenido, ${user.nombre_completo}`,
-      token,
-      user: {
-        id: user.id,
-        username: user.username,
-        nombreCompleto: user.nombre_completo,
-        email: user.email,
-        telefono: telefonoDescifrado,
-        telefonoEnmascarado: telefonoDescifrado ? maskPhone(telefonoDescifrado) : null,
-        rol: user.rol_codigo,
-        rolNombre: user.rol_nombre,
-        avatar: user.avatar_url,
-        sucursalId: user.sucursal_id,
-        sucursalNombre: user.sucursal_nombre,
-        modulosPermitidos,
-        requiereCambioPassword: Boolean(user.requiere_cambio_password),
-      },
+      requires2FA: true,
+      method: activeMethod,
+      challengeToken,
+      maskedEmail: maskEmail(user.email),
+      emailSimulated,
+      message:
+        activeMethod === 'TOTP'
+          ? 'Ingresa el código de 6 dígitos de tu App Autenticadora (Google / Microsoft Authenticator).'
+          : `Hemos enviado un código de verificación de 6 dígitos a ${maskEmail(user.email)}.`,
     });
   } catch (error) {
     console.error('Error en controlador login:', error);
@@ -241,10 +398,13 @@ export async function getProfile(req: AuthenticatedRequest, res: Response): Prom
       return;
     }
 
+    await ensureTwoFactorSchema();
+
     const [users] = await pool.query<RowDataPacket[]>(
       `SELECT u.id, u.username, u.nombre_completo, u.email,
               u.telefono_cifrado, COALESCE(td.codigo, 'DNI') AS tipo_documento, u.numero_documento_cifrado,
               e.nombre AS estado, u.avatar_url, u.sucursal_id, u.requiere_cambio_password,
+              COALESCE(u.two_factor_method, 'EMAIL') AS two_factor_method, u.two_factor_secret,
               r.codigo AS rol_codigo, r.nombre AS rol_nombre, r.modulos_predeterminados,
               s.nombre AS sucursal_nombre
        FROM usuarios u
@@ -292,6 +452,7 @@ export async function getProfile(req: AuthenticatedRequest, res: Response): Prom
         sucursalNombre: user.sucursal_nombre,
         modulosPermitidos,
         requiereCambioPassword: Boolean(user.requiere_cambio_password),
+        twoFactorMethod: user.two_factor_method === 'TOTP' && user.two_factor_secret ? 'TOTP' : 'EMAIL',
       },
     });
   } catch (error) {
@@ -758,5 +919,333 @@ export async function solicitarRenovacionVigencia(req: Request, res: Response): 
     });
   }
 }
+
+// =====================================================================
+// AUTENTICACIÓN DE DOBLE FACTOR (2FA: CORREO OTP + APP AUTENTICADORA)
+// =====================================================================
+
+/**
+ * POST /api/auth/2fa/verificar
+ * Verifica el código de 6 dígitos (Correo OTP o App Autenticadora TOTP) y emite el JWT de sesión
+ */
+export async function verificarTwoFactor(req: Request, res: Response): Promise<void> {
+  try {
+    await ensureTwoFactorSchema();
+    const { challengeToken, codigo } = req.body || {};
+    const cleanToken = String(challengeToken || '').trim();
+    const cleanCode = String(codigo || '').replace(/\s+/g, '');
+
+    if (!cleanToken || !/^\d{6}$/.test(cleanCode)) {
+      res.status(400).json({
+        success: false,
+        message: 'Ingresa el código numérico de 6 dígitos.',
+      });
+      return;
+    }
+
+    const [chRows] = await pool.query<RowDataPacket[]>(
+      `SELECT id, usuario_id, method, code_hash, intentos, usado, expira_en,
+              (expira_en < NOW()) AS expirado
+       FROM auth_two_factor_challenges
+       WHERE challenge_token = ?
+       LIMIT 1`,
+      [cleanToken]
+    );
+
+    if (chRows.length === 0) {
+      res.status(401).json({
+        success: false,
+        message: 'Sesión de verificación inválida. Vuelve a iniciar sesión.',
+      });
+      return;
+    }
+
+    const ch = chRows[0];
+    if (ch.usado) {
+      res.status(401).json({
+        success: false,
+        message: 'Este código ya fue utilizado. Vuelve a iniciar sesión.',
+      });
+      return;
+    }
+    if (ch.expirado) {
+      res.status(401).json({
+        success: false,
+        message: 'El código de verificación expiró. Solicita uno nuevo o inicia sesión nuevamente.',
+      });
+      return;
+    }
+    if (Number(ch.intentos) >= MAX_2FA_ATTEMPTS) {
+      res.status(429).json({
+        success: false,
+        message: 'Superaste el límite de intentos para este código. Vuelve a iniciar sesión.',
+      });
+      return;
+    }
+
+    const [users] = await pool.query<RowDataPacket[]>(
+      `SELECT u.id, u.username, u.nombre_completo, u.email,
+              u.telefono_cifrado, e.nombre AS estado, u.avatar_url, u.sucursal_id,
+              u.requiere_cambio_password, COALESCE(u.two_factor_method, 'EMAIL') AS two_factor_method,
+              u.two_factor_secret,
+              r.codigo AS rol_codigo, r.nombre AS rol_nombre, r.modulos_predeterminados,
+              s.nombre AS sucursal_nombre
+       FROM usuarios u
+       JOIN roles r ON u.rol_id = r.id
+       JOIN estados e ON u.estado_id = e.id
+       LEFT JOIN sucursales s ON u.sucursal_id = s.id
+       WHERE u.id = ?
+       LIMIT 1`,
+      [ch.usuario_id]
+    );
+
+    if (users.length === 0 || users[0].estado !== 'ACTIVO') {
+      res.status(403).json({ success: false, message: 'Usuario inactivo o no encontrado.' });
+      return;
+    }
+
+    const user = users[0];
+    let isValid = false;
+
+    if (ch.method === 'TOTP' && user.two_factor_secret) {
+      const secret = decryptSensitiveData(user.two_factor_secret);
+      if (secret) {
+        isValid = verifyTotpCode(secret, cleanCode, 1);
+      }
+    } else if (ch.code_hash) {
+      isValid = hashOtpCode(cleanCode) === ch.code_hash;
+    }
+
+    if (!isValid) {
+      const nextAttempts = Number(ch.intentos) + 1;
+      await pool.query(
+        'UPDATE auth_two_factor_challenges SET intentos = ? WHERE id = ?',
+        [nextAttempts, ch.id]
+      );
+      const restantes = Math.max(0, MAX_2FA_ATTEMPTS - nextAttempts);
+      res.status(401).json({
+        success: false,
+        message:
+          restantes > 0
+            ? `Código incorrecto. Te quedan ${restantes} intento(s).`
+            : 'Superaste el límite de intentos. Vuelve a iniciar sesión.',
+      });
+      return;
+    }
+
+    await pool.query('UPDATE auth_two_factor_challenges SET usado = 1 WHERE id = ?', [ch.id]);
+
+    const session = await issueAuthenticatedSession(user, req);
+    res.json({
+      success: true,
+      message: `Bienvenido, ${user.nombre_completo}`,
+      token: session.token,
+      user: session.user,
+    });
+  } catch (error) {
+    console.error('Error en verificarTwoFactor:', error);
+    res.status(500).json({ success: false, message: 'Error verificando código de doble factor.' });
+  }
+}
+
+/**
+ * POST /api/auth/2fa/reenviar
+ * Reenvía un código OTP de 6 dígitos al correo (también sirve como respaldo si el usuario usa App Autenticadora)
+ */
+export async function reenviarTwoFactorEmail(req: Request, res: Response): Promise<void> {
+  try {
+    await ensureTwoFactorSchema();
+    const { challengeToken } = req.body || {};
+    const cleanToken = String(challengeToken || '').trim();
+    if (!cleanToken) {
+      res.status(400).json({ success: false, message: 'Token de verificación requerido.' });
+      return;
+    }
+
+    const [chRows] = await pool.query<RowDataPacket[]>(
+      `SELECT c.id, c.usuario_id, c.usado, u.email, u.nombre_completo
+       FROM auth_two_factor_challenges c
+       JOIN usuarios u ON c.usuario_id = u.id
+       WHERE c.challenge_token = ?
+       LIMIT 1`,
+      [cleanToken]
+    );
+
+    if (chRows.length === 0 || chRows[0].usado) {
+      res.status(401).json({
+        success: false,
+        message: 'La sesión de verificación ya no es válida. Vuelve a iniciar sesión.',
+      });
+      return;
+    }
+
+    const ch = chRows[0];
+    const otpCode = generateEmailOtpCode();
+    const codeHash = hashOtpCode(otpCode);
+
+    await pool.query(
+      `UPDATE auth_two_factor_challenges
+       SET method = 'EMAIL', code_hash = ?, intentos = 0, expira_en = DATE_ADD(NOW(), INTERVAL ? MINUTE)
+       WHERE id = ?`,
+      [codeHash, TWO_FACTOR_TTL_MINUTES, ch.id]
+    );
+
+    const mailRes = await sendTwoFactorEmailCode(ch.email, ch.nombre_completo, otpCode);
+    if (process.env.NODE_ENV === 'development' || mailRes.simulated) {
+      console.log(`[2FA-EMAIL-RESEND] Usuario: ${ch.email} | Código: ${otpCode}`);
+    }
+
+    res.json({
+      success: true,
+      method: 'EMAIL',
+      maskedEmail: maskEmail(ch.email),
+      message: `Nuevo código de verificación enviado a ${maskEmail(ch.email)}.`,
+    });
+  } catch (error) {
+    console.error('Error en reenviarTwoFactorEmail:', error);
+    res.status(500).json({ success: false, message: 'Error al reenviar el código de verificación.' });
+  }
+}
+
+/**
+ * GET /api/auth/2fa/estado
+ * Devuelve el método 2FA actual del usuario autenticado
+ */
+export async function getTwoFactorStatus(req: AuthenticatedRequest, res: Response): Promise<void> {
+  try {
+    await ensureTwoFactorSchema();
+    if (!req.user) {
+      res.status(401).json({ success: false, message: 'No autenticado.' });
+      return;
+    }
+    const [rows] = await pool.query<RowDataPacket[]>(
+      "SELECT COALESCE(two_factor_method, 'EMAIL') AS two_factor_method, two_factor_secret, email FROM usuarios WHERE id = ? LIMIT 1",
+      [req.user.userId]
+    );
+    if (rows.length === 0) {
+      res.status(404).json({ success: false, message: 'Usuario no encontrado.' });
+      return;
+    }
+    const hasTotp = Boolean(rows[0].two_factor_method === 'TOTP' && rows[0].two_factor_secret);
+    res.json({
+      success: true,
+      twoFactorMethod: hasTotp ? 'TOTP' : 'EMAIL',
+      hasTotpConfigured: hasTotp,
+      maskedEmail: maskEmail(rows[0].email),
+    });
+  } catch (error) {
+    console.error('Error en getTwoFactorStatus:', error);
+    res.status(500).json({ success: false, message: 'Error consultando estado 2FA.' });
+  }
+}
+
+/**
+ * POST /api/auth/2fa/totp/iniciar
+ * Genera una nueva clave secreta Base32 y URI otpauth:// para escanear QR en Google/Microsoft Authenticator
+ */
+export async function iniciarConfiguracionTotp(req: AuthenticatedRequest, res: Response): Promise<void> {
+  try {
+    await ensureTwoFactorSchema();
+    if (!req.user) {
+      res.status(401).json({ success: false, message: 'No autenticado.' });
+      return;
+    }
+    const [rows] = await pool.query<RowDataPacket[]>(
+      'SELECT email FROM usuarios WHERE id = ? LIMIT 1',
+      [req.user.userId]
+    );
+    if (rows.length === 0) {
+      res.status(404).json({ success: false, message: 'Usuario no encontrado.' });
+      return;
+    }
+
+    const secret = generateTotpSecret();
+    const otpauthUri = buildTotpUri(secret, rows[0].email, 'MG Solutions ERP');
+
+    res.json({
+      success: true,
+      secret,
+      otpauthUri,
+    });
+  } catch (error) {
+    console.error('Error en iniciarConfiguracionTotp:', error);
+    res.status(500).json({ success: false, message: 'Error generando clave de App Autenticadora.' });
+  }
+}
+
+/**
+ * POST /api/auth/2fa/totp/confirmar
+ * Confirma el primer código de 6 dígitos de la App Autenticadora y activa TOTP en la cuenta
+ */
+export async function confirmarConfiguracionTotp(req: AuthenticatedRequest, res: Response): Promise<void> {
+  try {
+    await ensureTwoFactorSchema();
+    if (!req.user) {
+      res.status(401).json({ success: false, message: 'No autenticado.' });
+      return;
+    }
+    const { secret, codigo } = req.body || {};
+    const cleanSecret = String(secret || '').trim().toUpperCase();
+    const cleanCode = String(codigo || '').replace(/\s+/g, '');
+
+    if (!cleanSecret || !/^\d{6}$/.test(cleanCode)) {
+      res.status(400).json({
+        success: false,
+        message: 'Proporciona la clave secreta y el código de 6 dígitos generado por tu app.',
+      });
+      return;
+    }
+
+    if (!verifyTotpCode(cleanSecret, cleanCode, 1)) {
+      res.status(400).json({
+        success: false,
+        message: 'El código de 6 dígitos no coincide. Verifica la hora de tu celular e inténtalo nuevamente.',
+      });
+      return;
+    }
+
+    const encryptedSecret = encryptSensitiveData(cleanSecret);
+    await pool.query(
+      "UPDATE usuarios SET two_factor_method = 'TOTP', two_factor_secret = ? WHERE id = ?",
+      [encryptedSecret, req.user.userId]
+    );
+
+    res.json({
+      success: true,
+      twoFactorMethod: 'TOTP',
+      message: 'App Autenticadora vinculada correctamente. En tu próximo inicio de sesión se pedirá el código de tu app.',
+    });
+  } catch (error) {
+    console.error('Error en confirmarConfiguracionTotp:', error);
+    res.status(500).json({ success: false, message: 'Error confirmando App Autenticadora.' });
+  }
+}
+
+/**
+ * POST /api/auth/2fa/usar-email
+ * Cambia el método 2FA del usuario autenticado de vuelta a Correo OTP
+ */
+export async function cambiarTwoFactorAEmail(req: AuthenticatedRequest, res: Response): Promise<void> {
+  try {
+    await ensureTwoFactorSchema();
+    if (!req.user) {
+      res.status(401).json({ success: false, message: 'No autenticado.' });
+      return;
+    }
+    await pool.query(
+      "UPDATE usuarios SET two_factor_method = 'EMAIL', two_factor_secret = NULL WHERE id = ?",
+      [req.user.userId]
+    );
+    res.json({
+      success: true,
+      twoFactorMethod: 'EMAIL',
+      message: 'Tu doble factor ahora usará códigos OTP enviados a tu correo electrónico.',
+    });
+  } catch (error) {
+    console.error('Error en cambiarTwoFactorAEmail:', error);
+    res.status(500).json({ success: false, message: 'Error cambiando método 2FA a correo.' });
+  }
+}
+
 
 

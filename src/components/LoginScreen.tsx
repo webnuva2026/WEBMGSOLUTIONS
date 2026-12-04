@@ -1,18 +1,16 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   FileText,
   Mail,
   Lock,
   Eye,
   EyeOff,
-  AlertCircle,
   ShieldAlert,
   CheckCircle2,
   ArrowLeft,
   ShieldCheck,
-  Wrench,
-  Receipt,
-  Boxes,
+  Smartphone,
+  RefreshCw,
 } from 'lucide-react';
 
 import { Usuario } from '../types';
@@ -48,6 +46,26 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const [sendingRenewal, setSendingRenewal] = useState(false);
 
 
+  // Estado de Autenticación de Doble Factor (2FA)
+  const [twoFactorState, setTwoFactorState] = useState<{
+    challengeToken: string;
+    method: 'EMAIL' | 'TOTP';
+    maskedEmail: string;
+    infoMessage?: string;
+  } | null>(null);
+  const [twoFactorCode, setTwoFactorCode] = useState('');
+  const [verifying2FA, setVerifying2FA] = useState(false);
+  const [resending2FA, setResending2FA] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setInterval(() => {
+      setResendCooldown((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [resendCooldown]);
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
@@ -64,7 +82,16 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
     try {
       const res = await authService.login(cleanEmail, password);
-      if (res.success && res.user) {
+      if (res.success && res.requires2FA && res.challengeToken) {
+        setTwoFactorState({
+          challengeToken: res.challengeToken,
+          method: res.method || 'EMAIL',
+          maskedEmail: res.maskedEmail || cleanEmail,
+          infoMessage: res.message,
+        });
+        setTwoFactorCode('');
+        setResendCooldown(res.method === 'EMAIL' ? 45 : 0);
+      } else if (res.success && res.user) {
         onLoginSuccess(res.user as Usuario);
       } else if (res.code === 'VIGENCIA_EXPIRADA') {
         setExpiredInfo({
@@ -80,6 +107,58 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       setErrorMsg('Error de conexión con el servidor. Verifique que el backend esté activo.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleVerify2FA = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!twoFactorState) return;
+    const cleanCode = twoFactorCode.replace(/\D/g, '');
+    if (cleanCode.length !== 6) {
+      setErrorMsg('Ingresa los 6 dígitos del código de verificación.');
+      return;
+    }
+
+    setErrorMsg(null);
+    setVerifying2FA(true);
+    try {
+      const res = await authService.verificarTwoFactor(twoFactorState.challengeToken, cleanCode);
+      if (res.success && res.user) {
+        onLoginSuccess(res.user as Usuario);
+      } else {
+        setErrorMsg(res.message || 'Código de verificación incorrecto o expirado.');
+      }
+    } catch {
+      setErrorMsg('Error de conexión al verificar el código.');
+    } finally {
+      setVerifying2FA(false);
+    }
+  };
+
+  const handleResend2FAEmail = async () => {
+    if (!twoFactorState || resendCooldown > 0) return;
+    setErrorMsg(null);
+    setResending2FA(true);
+    try {
+      const res = await authService.reenviarTwoFactor(twoFactorState.challengeToken);
+      if (res.success) {
+        setTwoFactorState((prev) =>
+          prev
+            ? {
+                ...prev,
+                method: 'EMAIL',
+                maskedEmail: res.maskedEmail || prev.maskedEmail,
+                infoMessage: res.message || `Nuevo código enviado a ${prev.maskedEmail}`,
+              }
+            : null
+        );
+        setTwoFactorCode('');
+        setResendCooldown(60);
+      } else {
+        setErrorMsg(res.message || 'No se pudo reenviar el código.');
+      }
+    } finally {
+      setResending2FA(false);
     }
   };
 
@@ -234,6 +313,98 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               </div>
             )}
 
+            {twoFactorState ? (
+              <div className="space-y-5">
+                <div className="rounded-2xl border-2 border-blue-200 bg-[#EFF4FF]/70 p-4 flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-[#00346F] text-white flex items-center justify-center shrink-0">
+                    {twoFactorState.method === 'TOTP' ? (
+                      <Smartphone className="w-5 h-5" />
+                    ) : (
+                      <ShieldCheck className="w-5 h-5" />
+                    )}
+                  </div>
+                  <div>
+                    <p className="text-sm font-black text-[#00346F]">
+                      {twoFactorState.method === 'TOTP'
+                        ? 'Verificación con App Autenticadora (2FA)'
+                        : 'Verificación de Doble Factor por Correo (2FA)'}
+                    </p>
+                    <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                      {twoFactorState.infoMessage ||
+                        (twoFactorState.method === 'TOTP'
+                          ? 'Abre Google Authenticator o Microsoft Authenticator e ingresa el código de 6 dígitos.'
+                          : `Hemos enviado un código de 6 dígitos a ${twoFactorState.maskedEmail}.`)}
+                    </p>
+                  </div>
+                </div>
+
+                <form onSubmit={handleVerify2FA} className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
+                      Código de Verificación (6 dígitos) *
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      autoFocus
+                      value={twoFactorCode}
+                      onChange={(e) => setTwoFactorCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      placeholder="000000"
+                      className="w-full py-4 px-4 text-center font-mono text-3xl font-black tracking-[0.5em] bg-slate-50 border-2 border-slate-300 rounded-xl text-[#00346F] placeholder-slate-300 focus:bg-white focus:outline-none focus:border-[#00346F] transition-all"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={verifying2FA || twoFactorCode.length !== 6}
+                    className="w-full py-4 px-6 rounded-xl shadow-lg font-bold text-base text-white bg-[#00346F] hover:bg-[#004A99] disabled:opacity-50 transition-all flex items-center justify-center gap-2.5 cursor-pointer"
+                  >
+                    {verifying2FA ? (
+                      <>
+                        <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                        <span>Verificando código...</span>
+                      </>
+                    ) : (
+                      <>
+                        <ShieldCheck className="w-5 h-5" />
+                        <span>Verificar e Ingresar</span>
+                      </>
+                    )}
+                  </button>
+                </form>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTwoFactorState(null);
+                      setTwoFactorCode('');
+                      setErrorMsg(null);
+                    }}
+                    className="inline-flex items-center gap-1.5 font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    Volver al inicio de sesión
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={resending2FA || resendCooldown > 0}
+                    onClick={handleResend2FAEmail}
+                    className="inline-flex items-center gap-1.5 font-bold text-[#004A99] hover:underline disabled:text-slate-400 disabled:no-underline cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${resending2FA ? 'animate-spin' : ''}`} />
+                    {resendCooldown > 0
+                      ? `Reenviar correo en ${resendCooldown}s`
+                      : twoFactorState.method === 'TOTP'
+                      ? '¿Sin acceso a tu app? Enviar código al correo'
+                      : 'Reenviar código al correo'}
+                  </button>
+                </div>
+              </div>
+            ) : (
             <form onSubmit={handleLogin} className="space-y-5">
               {/* Email Field */}
               <div>
@@ -327,6 +498,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 </button>
               </div>
             </form>
+            )}
           </div>
         </div>
       </div>
