@@ -22,10 +22,20 @@ export interface ResultadoGarantia {
     id: number;
     nombre: string;
     codigo: string;
+    categoria?: string;
     marca: string;
     modelo?: string | null;
     caracteristicas?: { atributo: string; valor: string }[];
   };
+  proveedor?: {
+    id: number;
+    razonSocial: string;
+    ruc: string;
+    telefono: string;
+    email: string;
+    compraCodigo: string;
+    compraFecha: string;
+  } | null;
   comprobante?: string;
   cliente?: {
     id: number;

@@ -405,10 +405,6 @@ export const ServiceTrackingView: React.FC<ServiceTrackingViewProps> = ({
                   );
                 })}
               </div>
-
-              {order.fechaEstimadaEntrega && (
-                <p className="mt-4 border-t border-white/15 pt-3 text-xs text-blue-100">Entrega estimada: {order.fechaEstimadaEntrega}</p>
-              )}
             </div>
           ) : (
             <div className="my-4 space-y-3 text-xs sm:text-sm text-blue-50">

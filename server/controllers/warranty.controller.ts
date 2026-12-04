@@ -22,6 +22,7 @@ export async function verificarGarantia(req: Request, res: Response): Promise<vo
               p.id AS producto_id, p.nombre AS producto_nombre, p.codigo AS producto_codigo,
               p.modelo_id, mo.nombre AS modelo_nombre,
               m.nombre AS marca_nombre,
+              cat.nombre AS categoria_nombre,
               v.id AS venta_id, v.codigo_comprobante,
               c.id_cliente AS cliente_id,
               COALESCE(NULLIF(TRIM(c.razon_social), ''), CONCAT(COALESCE(per.nombres, ''), ' ', COALESCE(per.apellidos, ''))) AS cliente_nombre,
@@ -29,6 +30,7 @@ export async function verificarGarantia(req: Request, res: Response): Promise<vo
               per.telefono AS cliente_telefono
        FROM producto_series_garantia psg
        LEFT JOIN productos p ON psg.producto_id = p.id
+       LEFT JOIN categorias cat ON p.categoria_id = cat.id
        LEFT JOIN marcas m ON p.marca_id = m.id
        LEFT JOIN modelos mo ON p.modelo_id = mo.id
        LEFT JOIN ventas v ON psg.venta_id = v.id
@@ -79,6 +81,47 @@ export async function verificarGarantia(req: Request, res: Response): Promise<vo
       estadoCalculado = 'VENCIDA';
     }
 
+    // Obtener el proveedor que vendió este producto a MG Solutions (última compra activa)
+    let proveedorInfo: {
+      id: number;
+      razonSocial: string;
+      ruc: string;
+      telefono: string;
+      email: string;
+      compraCodigo: string;
+      compraFecha: string;
+    } | null = null;
+    if (r.producto_id) {
+      try {
+        const [provRows] = await pool.query<RowDataPacket[]>(
+          `SELECT prov.id, prov.razon_social AS razonSocial, prov.ruc,
+                  prov.telefono, prov.email,
+                  cmp.codigo AS compraCodigo, cmp.fecha AS compraFecha
+           FROM detalle_compras dc
+           INNER JOIN compras cmp ON dc.compra_id = cmp.id
+           INNER JOIN proveedores prov ON cmp.proveedor_id = prov.id
+           WHERE dc.producto_id = ? AND cmp.estado_id = 1
+           ORDER BY cmp.fecha DESC
+           LIMIT 1`,
+          [r.producto_id]
+        );
+        if (provRows.length > 0) {
+          const pr = provRows[0];
+          proveedorInfo = {
+            id: pr.id,
+            razonSocial: pr.razonSocial || 'Proveedor registrado',
+            ruc: pr.ruc || '',
+            telefono: pr.telefono || '',
+            email: pr.email || '',
+            compraCodigo: pr.compraCodigo || '',
+            compraFecha: pr.compraFecha ? new Date(pr.compraFecha).toLocaleDateString('es-PE', { timeZone: 'America/Lima' }) : '',
+          };
+        }
+      } catch (provErr) {
+        console.warn('No se pudo consultar proveedor de garantía:', provErr);
+      }
+    }
+
     res.json({
       success: true,
       encontrado: true,
@@ -89,10 +132,12 @@ export async function verificarGarantia(req: Request, res: Response): Promise<vo
       fechaVenta: fechaVenta.toISOString().split('T')[0],
       fechaExpiracion: fechaExpiracion.toISOString().split('T')[0],
       mesesGarantia: meses,
+      proveedor: proveedorInfo,
       producto: {
         id: r.producto_id,
         nombre: r.producto_nombre || 'Equipo Computacional',
         codigo: r.producto_codigo || '',
+        categoria: r.categoria_nombre || '',
         marca: r.marca_nombre || 'GENÉRICO',
         modelo: r.modelo_nombre || null,
         caracteristicas,

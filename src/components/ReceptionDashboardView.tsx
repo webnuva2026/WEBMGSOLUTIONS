@@ -76,6 +76,10 @@ export const ReceptionDashboardView: React.FC<ReceptionDashboardViewProps> = ({
 
   const [isTicketModalOpen, setIsTicketModalOpen] = useState(false);
   const [isWarrantyModalOpen, setIsWarrantyModalOpen] = useState(false);
+  const [orderToDeliver, setOrderToDeliver] = useState<OrdenServicio | null>(null);
+  const [deliveryConfirmedCheck, setDeliveryConfirmedCheck] = useState(false);
+  const [deliveryNote, setDeliveryNote] = useState('');
+  const [isConfirmingDelivery, setIsConfirmingDelivery] = useState(false);
 
   // --- Computed data ---
   const ticketsPendientes = ordenes.filter(
@@ -84,6 +88,9 @@ export const ReceptionDashboardView: React.FC<ReceptionDashboardViewProps> = ({
   const serviciosListos = ordenes.filter(
     (o) => o.estado === 'LISTO_ENTREGA' || o.estado === 'REPARADO_PROBADO'
   );
+  const serviciosEntregados = ordenes
+    .filter((o) => o.estado === 'ENTREGADO_COBRADO')
+    .slice(0, 6);
   const equiposRecientes = [...equipos]
     .filter((e) => e.estado === 'EN_SERVICIO' || e.estado === 'REGISTRADO')
     .slice(0, 6);
@@ -120,8 +127,8 @@ export const ReceptionDashboardView: React.FC<ReceptionDashboardViewProps> = ({
       decision === 'APROBAR'
         ? 'APROBADO_EN_REPARACION'
         : decision === 'ESPERA_REPUESTOS'
-        ? 'ESPERA_REPUESTOS'
-        : 'RECHAZADO_DEVUELTO';
+          ? 'ESPERA_REPUESTOS'
+          : 'RECHAZADO_DEVUELTO';
 
     const tituloBitacora =
       decision === 'RECHAZAR'
@@ -132,8 +139,8 @@ export const ReceptionDashboardView: React.FC<ReceptionDashboardViewProps> = ({
       decision === 'APROBAR'
         ? `Recepción confirmó que el cliente aceptó el presupuesto de S/ ${order.costoTotal.toFixed(2)}. Orden desbloqueada para que el técnico inicie la reparación.`
         : decision === 'ESPERA_REPUESTOS'
-        ? `Recepción confirmó que el cliente aceptó el presupuesto de S/ ${order.costoTotal.toFixed(2)}. Orden en espera de repuestos.`
-        : `Recepción registró que el cliente rechazó el presupuesto de S/ ${order.costoTotal.toFixed(2)}. Equipo pasa a devolución sin reparación.`;
+          ? `Recepción confirmó que el cliente aceptó el presupuesto de S/ ${order.costoTotal.toFixed(2)}. Orden en espera de repuestos.`
+          : `Recepción registró que el cliente rechazó el presupuesto de S/ ${order.costoTotal.toFixed(2)}. Equipo pasa a devolución sin reparación.`;
 
     const newBitacoraItem = {
       id: `bit-${Date.now()}`,
@@ -168,6 +175,71 @@ export const ReceptionDashboardView: React.FC<ReceptionDashboardViewProps> = ({
       );
     } catch (err) {
       console.warn('Error actualizando decisión de recepción:', err);
+    }
+  };
+
+  const handleConfirmarEntregaCliente = async () => {
+    if (!orderToDeliver || !deliveryConfirmedCheck) return;
+    setIsConfirmingDelivery(true);
+    const isGarantia =
+      orderToDeliver.codigo?.startsWith('GAR-') || orderToDeliver.tipoEquipo === 'GARANTIA_OFICIAL';
+    const saldo = Math.max(0, orderToDeliver.costoTotal - orderToDeliver.adelantoPagado);
+    const notaExtra = deliveryNote.trim() ? ` Nota: ${deliveryNote.trim()}.` : '';
+    const resumenPago = isGarantia
+      ? 'Garantía Oficial (S/ 0.00).'
+      : saldo > 0
+      ? `Saldo cancelado al recoger: S/ ${saldo.toFixed(2)}.`
+      : 'Sin saldo pendiente.';
+    const tituloBitacora = '✅ Entrega confirmada en recepción';
+    const descripcionBitacora = `Equipo entregado conforme al cliente ${orderToDeliver.clienteNombre} por ${currentUser.nombreCompleto}. ${resumenPago}${notaExtra}`;
+
+    const newBitacoraItem = {
+      id: `bit-${Date.now()}`,
+      fecha: new Date().toLocaleString('es-PE'),
+      autorNombre: currentUser.nombreCompleto,
+      autorRol: currentUser.rol,
+      titulo: tituloBitacora,
+      descripcion: descripcionBitacora,
+      estadoNuevo: 'ENTREGADO_COBRADO' as EstadoOrdenServicio,
+    };
+
+    const updatedOrder: OrdenServicio = {
+      ...orderToDeliver,
+      estado: 'ENTREGADO_COBRADO',
+      saldoPendiente: 0,
+      bitacora: [newBitacoraItem, ...(orderToDeliver.bitacora || [])],
+    };
+
+    try {
+      await workshopService.updateEstado(orderToDeliver.id, {
+        nuevoEstado: 'ENTREGADO_COBRADO',
+        titulo: tituloBitacora,
+        descripcion: descripcionBitacora,
+        costoServicio: orderToDeliver.costoTotal,
+        observaciones: `${tituloBitacora}: ${descripcionBitacora}`,
+      });
+      onSaveOrden?.(updatedOrder);
+      onShowToast?.(
+        'Entrega Confirmada',
+        `La orden ${orderToDeliver.codigo} pasó a "Entregado" y quedó cerrada.`,
+        'success'
+      );
+      setOrderToDeliver(null);
+      setDeliveryConfirmedCheck(false);
+      setDeliveryNote('');
+    } catch (err) {
+      console.warn('Error confirmando entrega en recepción:', err);
+      onSaveOrden?.(updatedOrder);
+      onShowToast?.(
+        'Entrega Registrada',
+        `La orden ${orderToDeliver.codigo} fue marcada como entregada.`,
+        'success'
+      );
+      setOrderToDeliver(null);
+      setDeliveryConfirmedCheck(false);
+      setDeliveryNote('');
+    } finally {
+      setIsConfirmingDelivery(false);
     }
   };
 
@@ -319,11 +391,10 @@ export const ReceptionDashboardView: React.FC<ReceptionDashboardViewProps> = ({
                               )}
                               {order.prioridad !== 'NORMAL' && (
                                 <span
-                                  className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold ${
-                                    order.prioridad === 'URGENTE'
-                                      ? 'bg-red-100 text-red-700'
-                                      : 'bg-amber-100 text-amber-700'
-                                  }`}
+                                  className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold ${order.prioridad === 'URGENTE'
+                                    ? 'bg-red-100 text-red-700'
+                                    : 'bg-amber-100 text-amber-700'
+                                    }`}
                                 >
                                   {order.prioridad}
                                 </span>
@@ -453,46 +524,126 @@ export const ReceptionDashboardView: React.FC<ReceptionDashboardViewProps> = ({
                     No hay servicios listos para entrega en este momento.
                   </p>
                 ) : (
-                  serviciosListos.map((order) => (
-                    <button
+                  serviciosListos.map((order) => {
+                    const isGarantia =
+                      order.codigo?.startsWith('GAR-') || order.tipoEquipo === 'GARANTIA_OFICIAL';
+                    const saldoPend = Math.max(0, order.costoTotal - order.adelantoPagado);
+                    return (
+                      <div
+                        key={order.id}
+                        className="px-5 py-3.5 transition-colors hover:bg-emerald-50/40 space-y-2.5"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <button
+                                type="button"
+                                onClick={() => setActiveView('taller')}
+                                className="font-mono text-xs font-bold text-[#00346F] hover:underline cursor-pointer"
+                              >
+                                {order.codigo}
+                              </button>
+                              {isGarantia && (
+                                <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-bold">
+                                  GARANTÍA
+                                </span>
+                              )}
+                            </div>
+                            <p className="mt-0.5 truncate text-[11px] font-semibold text-slate-700">
+                              {order.marca} {order.modelo}
+                            </p>
+                            <p className="mt-0.5 truncate text-[10px] text-slate-500">
+                              {order.clienteNombre} • {order.clienteTelefono}
+                            </p>
+                          </div>
+                          <div className="flex flex-col items-end gap-0.5 flex-shrink-0">
+                            {isGarantia ? (
+                              <span className="font-mono text-[11px] font-bold text-emerald-700">
+                                S/ 0.00
+                              </span>
+                            ) : (
+                              <>
+                                {order.costoTotal > 0 && (
+                                  <span className="font-mono text-xs font-bold text-slate-800">
+                                    S/ {order.costoTotal.toFixed(2)}
+                                  </span>
+                                )}
+                                {saldoPend > 0 && (
+                                  <span className="text-[10px] font-semibold text-amber-700">
+                                    Saldo: S/ {saldoPend.toFixed(2)}
+                                  </span>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        </div>
+                        {!readOnly && (
+                          <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOrderToDeliver(order);
+                                setDeliveryConfirmedCheck(false);
+                                setDeliveryNote('');
+                              }}
+                              className="flex-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center justify-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              Confirmar Entrega al Cliente
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setActiveView('taller')}
+                              className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-bold transition-colors cursor-pointer"
+                            >
+                              Ver ficha
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </section>
+
+            {/* Entregados recientemente */}
+            <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+              <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-5 py-3">
+                <div className="flex items-center gap-2">
+                  <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                  <h2 className="text-xs font-bold text-slate-800">
+                    Entregados recientemente
+                  </h2>
+                </div>
+                <span className="rounded-full bg-slate-200/80 px-2 py-0.5 text-[10px] font-bold text-slate-700">
+                  {serviciosEntregados.length}
+                </span>
+              </div>
+              <div className="divide-y divide-slate-100">
+                {serviciosEntregados.length === 0 ? (
+                  <p className="px-5 py-4 text-center text-[11px] text-slate-400">
+                    Aún no hay entregas confirmadas recientemente.
+                  </p>
+                ) : (
+                  serviciosEntregados.map((order) => (
+                    <div
                       key={order.id}
-                      type="button"
-                      onClick={() => setActiveView('taller')}
-                      className="flex w-full items-center justify-between gap-3 px-5 py-3 text-left transition-colors hover:bg-emerald-50/50"
+                      className="flex items-center justify-between gap-2 px-5 py-2.5 text-left"
                     >
                       <div className="min-w-0">
-                        {!readOnly && (
-                          <button
-                            type="button"
-                            onClick={() => setActiveView('movimientos')}
-                            className="rounded-lg bg-[#EFF4FF] px-2.5 py-1.5 text-[10px] font-bold text-[#00346F] transition-colors hover:bg-blue-100"
-                          >
-                            Transferir
-                          </button>
-                        )}
-                        <p className="font-mono text-xs font-bold text-[#00346F]">
+                        <p className="font-mono text-[11px] font-bold text-slate-800">
                           {order.codigo}
                         </p>
-                        <p className="mt-0.5 truncate text-[11px] font-semibold text-slate-700">
-                          {order.marca} {order.modelo}
-                        </p>
-                        <p className="mt-0.5 truncate text-[10px] text-slate-500">
-                          {order.clienteNombre} • {order.clienteTelefono}
+                        <p className="truncate text-[10px] text-slate-600">
+                          {order.marca} {order.modelo} • {order.clienteNombre}
                         </p>
                       </div>
-                      <div className="flex flex-col items-end gap-1 flex-shrink-0">
-                        {order.costoTotal > 0 && (
-                          <span className="font-mono text-xs font-bold text-slate-800">
-                            S/ {order.costoTotal.toFixed(2)}
-                          </span>
-                        )}
-                        {order.saldoPendiente > 0 && (
-                          <span className="text-[10px] font-semibold text-amber-700">
-                            Saldo: S/ {order.saldoPendiente.toFixed(2)}
-                          </span>
-                        )}
-                      </div>
-                    </button>
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-700 shrink-0">
+                        <CheckCircle2 className="w-3 h-3" />
+                        Entregado
+                      </span>
+                    </div>
                   ))
                 )}
               </div>
@@ -573,11 +724,10 @@ export const ReceptionDashboardView: React.FC<ReceptionDashboardViewProps> = ({
                           {equipo.numeroSerie}
                         </span>
                         <span
-                          className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold ${
-                            equipo.estado === 'EN_SERVICIO'
-                              ? 'bg-blue-50 text-[#00346F]'
-                              : 'bg-amber-50 text-amber-700'
-                          }`}
+                          className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold ${equipo.estado === 'EN_SERVICIO'
+                            ? 'bg-blue-50 text-[#00346F]'
+                            : 'bg-amber-50 text-amber-700'
+                            }`}
                         >
                           {equipo.estado === 'EN_SERVICIO' ? 'En servicio' : 'Registrado'}
                         </span>
@@ -594,7 +744,7 @@ export const ReceptionDashboardView: React.FC<ReceptionDashboardViewProps> = ({
           isOpen={isWarrantyModalOpen}
           onClose={() => setIsWarrantyModalOpen(false)}
           currentUser={currentUser}
-          onShowToast={onShowToast || ((_t, _m) => {})}
+          onShowToast={onShowToast || ((_t, _m) => { })}
           onConvertToService={() => {
             onOpenServices();
           }}
@@ -666,8 +816,129 @@ export const ReceptionDashboardView: React.FC<ReceptionDashboardViewProps> = ({
             if (onSaveOrden) onSaveOrden(nueva);
           }}
           onSaveCliente={onSaveCliente}
-          onShowToast={onShowToast || ((_t, _m) => {})}
+          onShowToast={onShowToast || ((_t, _m) => { })}
         />
+
+        {/* Modal: Confirmar Entrega al Cliente */}
+        {orderToDeliver && (() => {
+          const isGarantia =
+            orderToDeliver.codigo?.startsWith('GAR-') ||
+            orderToDeliver.tipoEquipo === 'GARANTIA_OFICIAL';
+          const saldoPend = Math.max(0, orderToDeliver.costoTotal - orderToDeliver.adelantoPagado);
+          return (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+              <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden">
+                <div className="bg-emerald-700 px-5 py-4 text-white flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2 className="w-5 h-5 text-emerald-200" />
+                    <div>
+                      <h3 className="text-sm font-bold">Confirmar Entrega al Cliente</h3>
+                      <p className="text-[11px] text-emerald-100 font-mono">{orderToDeliver.codigo}</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setOrderToDeliver(null)}
+                    className="text-white/80 hover:text-white cursor-pointer"
+                  >
+                    <XCircle className="w-5 h-5" />
+                  </button>
+                </div>
+
+                <div className="p-5 space-y-4 text-xs">
+                  <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 space-y-1.5">
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">Cliente:</span>
+                      <span className="font-bold text-slate-800 text-right">{orderToDeliver.clienteNombre}</span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">Equipo:</span>
+                      <span className="font-semibold text-slate-800 text-right">
+                        {orderToDeliver.marca} {orderToDeliver.modelo}
+                      </span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">N° de Serie:</span>
+                      <span className="font-mono text-slate-700">{orderToDeliver.numeroSerie}</span>
+                    </div>
+                  </div>
+
+                  {isGarantia ? (
+                    <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-emerald-900 font-bold flex items-center gap-2">
+                      <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span>Garantía Oficial — Sin cobro al cliente (S/ 0.00)</span>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-3 gap-2 text-center">
+                      <div className="rounded-lg bg-slate-50 border border-slate-200 p-2">
+                        <span className="block text-[10px] text-slate-500 font-semibold">Total</span>
+                        <span className="font-mono font-bold text-slate-800">
+                          S/ {orderToDeliver.costoTotal.toFixed(2)}
+                        </span>
+                      </div>
+                      <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-2">
+                        <span className="block text-[10px] text-emerald-700 font-semibold">Adelanto</span>
+                        <span className="font-mono font-bold text-emerald-800">
+                          S/ {orderToDeliver.adelantoPagado.toFixed(2)}
+                        </span>
+                      </div>
+                      <div className="rounded-lg bg-amber-50 border border-amber-200 p-2">
+                        <span className="block text-[10px] text-amber-800 font-semibold">Saldo a cobrar</span>
+                        <span className="font-mono font-bold text-amber-900">
+                          S/ {saldoPend.toFixed(2)}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Nota de entrega (Opcional)
+                    </label>
+                    <input
+                      type="text"
+                      value={deliveryNote}
+                      onChange={(e) => setDeliveryNote(e.target.value)}
+                      placeholder="Ej: Recogió titular con DNI / Se entregó con cargador"
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:border-emerald-600 focus:outline-none"
+                    />
+                  </div>
+
+                  <label className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={deliveryConfirmedCheck}
+                      onChange={(e) => setDeliveryConfirmedCheck(e.target.checked)}
+                      className="mt-0.5 rounded text-emerald-600"
+                    />
+                    <span className="text-[11px] font-semibold text-emerald-950 leading-snug">
+                      Confirmo que el cliente recogió su equipo conforme y que esta orden puede cerrarse como <strong>Entregado</strong>.
+                    </span>
+                  </label>
+
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setOrderToDeliver(null)}
+                      className="px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 font-bold text-xs hover:bg-slate-50 cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!deliveryConfirmedCheck || isConfirmingDelivery}
+                      onClick={handleConfirmarEntregaCliente}
+                      className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1.5 shadow-sm cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      {isConfirmingDelivery ? 'Confirmando...' : 'Confirmar Entrega'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
       </div>
     </div>
   );

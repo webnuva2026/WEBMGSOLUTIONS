@@ -368,6 +368,20 @@ export const TicketIntakeModal: React.FC<TicketIntakeModalProps> = ({
         if (res.producto?.marca) {
           setNewOrderMarca(res.producto.marca);
         }
+        if (res.producto?.categoria) {
+          const catNorm = res.producto.categoria.toUpperCase();
+          const matchedCat = categoriasEquipos.find(
+            (c) =>
+              c.nombre.toUpperCase() === catNorm ||
+              c.nombre.toUpperCase().includes(catNorm) ||
+              catNorm.includes(c.nombre.toUpperCase())
+          );
+          if (matchedCat) {
+            setNewOrderTipo(matchedCat.nombre);
+          } else {
+            setNewOrderTipo(res.producto.categoria);
+          }
+        }
         if (res.cliente) {
           const clientFound = clientes.find(
             (c) => c.id === res.cliente?.id || (c.numeroDocumento && c.numeroDocumento === res.cliente?.documento)
@@ -519,8 +533,15 @@ export const TicketIntakeModal: React.FC<TicketIntakeModalProps> = ({
           ? (garantiaResultado?.producto?.nombre || (newOrderModelo.trim() ? newOrderModelo : 'Equipo en Garantía')).trim()
           : (newOrderModelo || 'Modelo Estándar').trim();
 
+      const proveedorRmaTag =
+        ingresoModo === 'GARANTIA' && garantiaResultado?.proveedor
+          ? `[PROVEEDOR_RMA] Razón Social: ${garantiaResultado.proveedor.razonSocial || 'No registrado'} | RUC: ${garantiaResultado.proveedor.ruc || '-'} | Tel: ${garantiaResultado.proveedor.telefono || '-'} | Email: ${garantiaResultado.proveedor.email || '-'} | Compra: ${garantiaResultado.proveedor.compraCodigo || '-'}${garantiaResultado.proveedor.compraFecha ? ` (${new Date(garantiaResultado.proveedor.compraFecha).toLocaleDateString('es-PE')})` : ''}`
+          : '';
+
       const detalleContextual =
-        tipoEquipoBehavior === 'IMPRESORA'
+        ingresoModo === 'GARANTIA'
+          ? proveedorRmaTag
+          : tipoEquipoBehavior === 'IMPRESORA'
           ? `Sistema: ${impresoraSistema === 'Otros' ? `Otros - ${impresoraSistemaOtro.trim()}` : impresoraSistema}`
           : tipoEquipoBehavior === 'MONITOR'
           ? `Base: ${monitorBase} | Entrada: ${monitorConector}`
@@ -542,8 +563,8 @@ export const TicketIntakeModal: React.FC<TicketIntakeModalProps> = ({
           : '';
       const finalEstetico =
         ingresoModo === 'GARANTIA'
-          ? [checklistResumen, newOrderEstetico.trim()].filter(Boolean).join(' — ')
-          : newOrderEstetico.trim() || 'Sin observaciones estéticas';
+          ? checklistResumen || 'Inspección conforme'
+          : 'Conforme';
 
       const finalObservaciones = detalleContextual
         ? `[${detalleContextual}] Recepción ingresada en mostrador por ${currentUser.nombreCompleto}`
@@ -1044,7 +1065,41 @@ export const TicketIntakeModal: React.FC<TicketIntakeModalProps> = ({
                   </div>
                 </div>
 
-                {/* CAMPOS CONTEXTUALES SEGÚN TIPO DE EQUIPO */}
+                {/* CAMPOS CONTEXTUALES SEGÚN TIPO DE EQUIPO (OCULTOS EN GARANTÍA OFICIAL) */}
+                {ingresoModo === 'GARANTIA' ? (
+                  <div className="space-y-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block font-semibold text-slate-600 mb-1">N° de Serie Verificado (Garantía)</label>
+                        <input
+                          type="text"
+                          value={newOrderSerie}
+                          onChange={(e) => setNewOrderSerie(e.target.value.toUpperCase())}
+                          placeholder="Ej: SN26A001458"
+                          className="w-full p-2 bg-emerald-50/40 border border-emerald-300 rounded-lg font-mono font-bold uppercase text-xs text-emerald-950"
+                        />
+                      </div>
+                      {garantiaResultado?.proveedor ? (
+                        <div className="p-2.5 rounded-lg bg-emerald-50/60 border border-emerald-200 text-[11px] space-y-0.5">
+                          <div className="font-extrabold text-emerald-900 flex items-center gap-1.5">
+                            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                            <span>Proveedor RMA: {garantiaResultado.proveedor.razonSocial}</span>
+                          </div>
+                          <div className="text-emerald-800/90 flex flex-wrap gap-x-3 gap-y-0.5">
+                            {garantiaResultado.proveedor.ruc && <span>RUC: {garantiaResultado.proveedor.ruc}</span>}
+                            {garantiaResultado.proveedor.telefono && <span>Tel: {garantiaResultado.proveedor.telefono}</span>}
+                            {garantiaResultado.proveedor.email && <span>{garantiaResultado.proveedor.email}</span>}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-slate-500 flex items-center">
+                          El proveedor de origen se vinculará automáticamente al verificar una serie comprada en sistema.
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <>
                 {tipoEquipoBehavior === 'COMPUTO' && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
@@ -1204,6 +1259,8 @@ export const TicketIntakeModal: React.FC<TicketIntakeModalProps> = ({
                     </div>
                   </div>
                 )}
+                  </>
+                )}
               </div>
 
               {/* 5. FALLA REPORTADA Y ACCESORIOS */}
@@ -1250,7 +1307,7 @@ export const TicketIntakeModal: React.FC<TicketIntakeModalProps> = ({
                         <button
                           type="button"
                           onClick={() => {
-                            setIngresoModo('REGULAR');
+                            setIngresoModo('SERVICIO');
                             setGarantiaMotivoTipo('FABRICA');
                           }}
                           className="px-3.5 py-2 rounded-lg bg-[#00346F] hover:bg-[#004A99] text-white text-xs font-bold cursor-pointer"
@@ -1361,51 +1418,32 @@ export const TicketIntakeModal: React.FC<TicketIntakeModalProps> = ({
                   </div>
                 ) : null}
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block font-semibold text-slate-600 mb-1">
-                      {ingresoModo === 'GARANTIA' ? 'Observaciones Estéticas (Opcional)' : 'Estado Estético al Recibir'}
-                    </label>
-                    <input
-                      type="text"
-                      value={newOrderEstetico}
-                      onChange={(e) => setNewOrderEstetico(e.target.value)}
-                      placeholder={
-                        ingresoModo === 'GARANTIA'
-                          ? 'Ej: Equipo en buen estado, con caja original'
-                          : 'Ej: Rayones en tapa, bisagra izquierda floja'
-                      }
-                      className="w-full p-2 bg-white border border-slate-300 rounded-lg font-medium"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block font-semibold text-slate-600 mb-1">Técnico Asignado en Taller *</label>
-                    <select
-                      value={newOrderTecnicoId}
-                      onChange={(e) => setNewOrderTecnicoId(Number(e.target.value))}
-                      className="w-full p-2 bg-white border border-slate-300 rounded-lg font-medium"
-                    >
-                      {tecnicos.length === 0 ? (
-                        <option value="">(Sin técnicos registrados)</option>
-                      ) : (
-                        tecnicos.map((t) => (
-                          <option key={t.id} value={t.id}>
-                            {t.nombreCompleto}
-                          </option>
-                        ))
-                      )}
-                    </select>
-                    {tecnicoSeleccionadoNoDisponible && (
-                      <div className="mt-1.5 p-2 bg-amber-50 border border-amber-300 rounded-lg text-[11px] text-amber-900 flex items-start gap-1.5">
-                        <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
-                        <span>
-                          <strong>Técnico no disponible:</strong> {presenciaSeleccionada.label}. Puede asignarle el ticket, pero
-                          no lo atenderá hasta volver. Se pedirá confirmación al generar el ticket.
-                        </span>
-                      </div>
+                <div>
+                  <label className="block font-semibold text-slate-600 mb-1">Técnico Asignado en Taller *</label>
+                  <select
+                    value={newOrderTecnicoId}
+                    onChange={(e) => setNewOrderTecnicoId(Number(e.target.value))}
+                    className="w-full p-2 bg-white border border-slate-300 rounded-lg font-medium"
+                  >
+                    {tecnicos.length === 0 ? (
+                      <option value="">(Sin técnicos registrados)</option>
+                    ) : (
+                      tecnicos.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.nombreCompleto}
+                        </option>
+                      ))
                     )}
-                  </div>
+                  </select>
+                  {tecnicoSeleccionadoNoDisponible && (
+                    <div className="mt-1.5 p-2 bg-amber-50 border border-amber-300 rounded-lg text-[11px] text-amber-900 flex items-start gap-1.5">
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                      <span>
+                        <strong>Técnico no disponible:</strong> {presenciaSeleccionada.label}. Puede asignarle el ticket, pero
+                        no lo atenderá hasta volver. Se pedirá confirmación al generar el ticket.
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">

@@ -910,9 +910,50 @@ export const TechnicalWorkshopView: React.FC<TechnicalWorkshopViewProps> = ({
     return matchesSearch && matchesStatus && matchesTech;
   });
 
+  const isOrderGarantia = (order: OrdenServicio | null): boolean =>
+    Boolean(order && (order.codigo?.startsWith('GAR-') || order.tipoEquipo === 'GARANTIA_OFICIAL'));
+
+  const parseProveedorRma = (order: OrdenServicio | null) => {
+    if (!order) return null;
+    const raw = [order.especificacionesIngreso || '', order.observaciones || ''].join(' ');
+    const idx = raw.indexOf('[PROVEEDOR_RMA]');
+    if (idx === -1) return null;
+    let body = raw.slice(idx + '[PROVEEDOR_RMA]'.length).trim();
+    const closeBracket = body.indexOf(']');
+    if (closeBracket !== -1) body = body.slice(0, closeBracket).trim();
+    const getField = (label: string) => {
+      const m = body.match(new RegExp(`${label}:\\s*([^|]+)`, 'i'));
+      return m ? m[1].trim() : '';
+    };
+    const razonSocial = getField('Razón Social');
+    const ruc = getField('RUC');
+    const telefono = getField('Tel');
+    const email = getField('Email');
+    const compra = getField('Compra');
+    if (!razonSocial && !ruc && !telefono && !email) return null;
+    return { razonSocial, ruc, telefono, email, compra };
+  };
+
+  const getSiguienteEstadoGarantia = (estado: EstadoOrdenServicio): EstadoOrdenServicio => {
+    switch (estado) {
+      case 'RECEPCIONADO':
+        return 'EN_DIAGNOSTICO';
+      case 'EN_DIAGNOSTICO':
+        return 'APROBADO_EN_REPARACION';
+      case 'APROBADO_EN_REPARACION':
+        return 'REPARADO_PROBADO';
+      case 'REPARADO_PROBADO':
+        return 'LISTO_ENTREGA';
+      default:
+        return estado;
+    }
+  };
+
   const handleOpenDetail = (order: OrdenServicio) => {
     setSelectedOrder(order);
-    setNewAvanceEstado(getSiguienteEstadoLogico(order.estado));
+    setNewAvanceEstado(
+      isOrderGarantia(order) ? getSiguienteEstadoGarantia(order.estado) : getSiguienteEstadoLogico(order.estado)
+    );
     setActiveDetailTab('flujo');
     setIsDetailModalOpen(true);
   };
@@ -1304,7 +1345,8 @@ export const TechnicalWorkshopView: React.FC<TechnicalWorkshopViewProps> = ({
     };
 
     const finalCosto = costoTotal !== undefined ? costoTotal : selectedOrder.costoTotal;
-    const finalSaldo = Math.max(0, finalCosto - selectedOrder.adelantoPagado);
+    const finalSaldo =
+      nuevoEstado === 'ENTREGADO_COBRADO' ? 0 : Math.max(0, finalCosto - selectedOrder.adelantoPagado);
 
     const updatedOrder: OrdenServicio = {
       ...selectedOrder,
@@ -1315,7 +1357,11 @@ export const TechnicalWorkshopView: React.FC<TechnicalWorkshopViewProps> = ({
     };
 
     setSelectedOrder(updatedOrder);
-    setNewAvanceEstado(getSiguienteEstadoLogico(nuevoEstado));
+    setNewAvanceEstado(
+      isOrderGarantia(updatedOrder)
+        ? getSiguienteEstadoGarantia(nuevoEstado)
+        : getSiguienteEstadoLogico(nuevoEstado)
+    );
     onSaveOrden(updatedOrder);
 
     try {
@@ -2840,7 +2886,23 @@ _Por favor responda a este mensaje con SÍ para comenzar o indíquenos si tiene 
       )}
 
       {/* Modal: Mesa de Trabajo y Detalle de Orden */}
-      {isDetailModalOpen && selectedOrder && (
+      {isDetailModalOpen && selectedOrder && (() => {
+        const isSelectedGarantia = isOrderGarantia(selectedOrder);
+        const proveedorRmaInfo = parseProveedorRma(selectedOrder);
+        const isOrderFinishedLocked =
+          selectedOrder.estado === 'LISTO_ENTREGA' || selectedOrder.estado === 'ENTREGADO_COBRADO';
+        const isReceptionRole = currentUser.rol === 'RECEPCION' || currentUser.rol === 'SECRETARIA';
+        const canConfirmDelivery =
+          isReceptionRole || currentUser.rol === 'ADMIN' || currentUser.rol === 'SUPERADMIN';
+        const rmaWhatsappUrl =
+          proveedorRmaInfo?.telefono && proveedorRmaInfo.telefono !== '-'
+            ? `https://wa.me/51${proveedorRmaInfo.telefono.replace(/\D/g, '')}?text=${encodeURIComponent(
+                `Hola ${proveedorRmaInfo.razonSocial}, le escribimos desde Soporte Técnico de MG Solutions para gestionar una garantía (RMA) del equipo ${selectedOrder.marca} ${selectedOrder.modelo} (Serie: ${selectedOrder.numeroSerie}${
+                  proveedorRmaInfo.compra && proveedorRmaInfo.compra !== '-' ? `, Compra: ${proveedorRmaInfo.compra}` : ''
+                }). Falla reportada: ${selectedOrder.fallaReportada}`
+              )}`
+            : '';
+        return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 animate-in fade-in">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-5xl max-h-[94vh] flex flex-col overflow-hidden">
             {/* Header */}
@@ -2889,17 +2951,19 @@ _Por favor responda a este mensaje con SÍ para comenzar o indíquenos si tiene 
                 <Layers className="w-4 h-4" />
                 Flujo & Avance Técnico
               </button>
-              <button
-                onClick={() => setActiveDetailTab('repuestos')}
-                className={`py-3 px-3 border-b-2 flex items-center gap-1.5 transition-colors ${
-                  activeDetailTab === 'repuestos'
-                    ? 'border-[#00346F] text-[#00346F] font-bold bg-white'
-                    : 'border-transparent hover:text-slate-900'
-                }`}
-              >
-                <Package className="w-4 h-4" />
-                Repuestos & Mano de Obra (S/ {selectedOrder.costoTotal.toFixed(2)})
-              </button>
+              {!isSelectedGarantia && (
+                <button
+                  onClick={() => setActiveDetailTab('repuestos')}
+                  className={`py-3 px-3 border-b-2 flex items-center gap-1.5 transition-colors ${
+                    activeDetailTab === 'repuestos'
+                      ? 'border-[#00346F] text-[#00346F] font-bold bg-white'
+                      : 'border-transparent hover:text-slate-900'
+                  }`}
+                >
+                  <Package className="w-4 h-4" />
+                  Repuestos & Mano de Obra (S/ {selectedOrder.costoTotal.toFixed(2)})
+                </button>
+              )}
               <button
                 onClick={() => setActiveDetailTab('ticket')}
                 className={`py-3 px-3 border-b-2 flex items-center gap-1.5 transition-colors ${
@@ -2952,44 +3016,125 @@ _Por favor responda a este mensaje con SÍ para comenzar o indíquenos si tiene 
                         {selectedOrder.fallaReportada}
                       </div>
 
-                      {selectedOrder.especificacionesIngreso && (
+                      {!isSelectedGarantia && selectedOrder.especificacionesIngreso && (
                         <div className="px-2.5 py-1.5 bg-blue-50/60 border border-blue-100 rounded-lg text-[11px] text-blue-900">
                           <strong>Especificaciones de Ingreso:</strong> {selectedOrder.especificacionesIngreso}
                         </div>
                       )}
 
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] text-slate-600 pt-0.5">
-                        <div className="bg-slate-50/80 px-2.5 py-1.5 rounded-lg border border-slate-100">
-                          <strong className="text-slate-800 block text-[10px] uppercase">Estado Estético</strong>
-                          {selectedOrder.estadoEstetico || 'No especificado'}
+                      {isSelectedGarantia && (
+                        <div className="p-3.5 bg-emerald-50/80 border-2 border-emerald-300 rounded-xl space-y-2">
+                          <div className="flex items-center justify-between gap-2 border-b border-emerald-200 pb-1.5">
+                            <span className="font-extrabold text-emerald-950 text-xs flex items-center gap-1.5">
+                              <Building2 className="w-4 h-4 text-emerald-700" />
+                              Proveedor de Origen — Gestión de Garantía (RMA)
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold">
+                              Garantía Oficial • S/ 0.00
+                            </span>
+                          </div>
+                          {proveedorRmaInfo ? (
+                            <div className="space-y-2 text-[11px] text-emerald-950">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                                <div>
+                                  <span className="text-[10px] font-bold uppercase text-emerald-700 block">Razón Social</span>
+                                  <span className="font-extrabold">{proveedorRmaInfo.razonSocial || 'No registrado'}</span>
+                                </div>
+                                {proveedorRmaInfo.ruc && proveedorRmaInfo.ruc !== '-' && (
+                                  <div>
+                                    <span className="text-[10px] font-bold uppercase text-emerald-700 block">RUC</span>
+                                    <span className="font-mono font-bold">{proveedorRmaInfo.ruc}</span>
+                                  </div>
+                                )}
+                                {proveedorRmaInfo.telefono && proveedorRmaInfo.telefono !== '-' && (
+                                  <div>
+                                    <span className="text-[10px] font-bold uppercase text-emerald-700 block">Teléfono</span>
+                                    <span className="font-mono font-semibold">{proveedorRmaInfo.telefono}</span>
+                                  </div>
+                                )}
+                                {proveedorRmaInfo.email && proveedorRmaInfo.email !== '-' && (
+                                  <div>
+                                    <span className="text-[10px] font-bold uppercase text-emerald-700 block">Correo</span>
+                                    <span className="font-semibold break-all">{proveedorRmaInfo.email}</span>
+                                  </div>
+                                )}
+                                {proveedorRmaInfo.compra && proveedorRmaInfo.compra !== '-' && (
+                                  <div className="sm:col-span-2">
+                                    <span className="text-[10px] font-bold uppercase text-emerald-700 block">Documento de Compra</span>
+                                    <span className="font-mono font-semibold">{proveedorRmaInfo.compra}</span>
+                                  </div>
+                                )}
+                              </div>
+                              <div className="flex flex-wrap gap-2 pt-1">
+                                {rmaWhatsappUrl && (
+                                  <a
+                                    href={rmaWhatsappUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#25D366] hover:bg-[#1EBE5D] text-white font-bold text-[11px] shadow-2xs transition-colors"
+                                  >
+                                    <MessageSquare className="w-3.5 h-3.5" />
+                                    Contactar Proveedor por WhatsApp
+                                  </a>
+                                )}
+                                {proveedorRmaInfo.email && proveedorRmaInfo.email !== '-' && (
+                                  <a
+                                    href={`mailto:${proveedorRmaInfo.email}?subject=${encodeURIComponent(
+                                      `Gestión de Garantía RMA - ${selectedOrder.marca} ${selectedOrder.modelo} (${selectedOrder.numeroSerie})`
+                                    )}`}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#00346F] hover:bg-[#004A99] text-white font-bold text-[11px] shadow-2xs transition-colors"
+                                  >
+                                    <Mail className="w-3.5 h-3.5" />
+                                    Enviar Correo RMA
+                                  </a>
+                                )}
+                              </div>
+                            </div>
+                          ) : (
+                            <p className="text-[11px] text-emerald-900">
+                              No se encontró un registro de compra vinculado automáticamente a esta serie. Consulte el proveedor correspondiente en el módulo de Compras / Proveedores para tramitar el RMA.
+                            </p>
+                          )}
                         </div>
-                        <div className="bg-slate-50/80 px-2.5 py-1.5 rounded-lg border border-slate-100">
-                          <strong className="text-slate-800 block text-[10px] uppercase">Clave de Acceso</strong>
-                          {selectedOrder.passwordEquipo || 'No aplica'}
-                        </div>
-                        <div className="bg-slate-50/80 px-2.5 py-1.5 rounded-lg border border-slate-100">
+                      )}
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] text-slate-600 pt-0.5">
+                        {!isSelectedGarantia && (
+                          <div className="bg-slate-50/80 px-2.5 py-1.5 rounded-lg border border-slate-100">
+                            <strong className="text-slate-800 block text-[10px] uppercase">Clave de Acceso</strong>
+                            {selectedOrder.passwordEquipo || 'No aplica'}
+                          </div>
+                        )}
+                        <div className={`bg-slate-50/80 px-2.5 py-1.5 rounded-lg border border-slate-100 ${isSelectedGarantia ? 'sm:col-span-2' : ''}`}>
                           <strong className="text-slate-800 block text-[10px] uppercase">Accesorios Dejados</strong>
                           {selectedOrder.accesoriosDejados.join(', ')}
                         </div>
                       </div>
 
-                      {/* Resumen económico rápido (Presupuesto vs Adelanto vs Saldo) */}
-                      <div className="grid grid-cols-3 gap-2 pt-1 border-t border-slate-100 text-[11px]">
-                        <div className="px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200">
-                          <span className="block text-[10px] text-slate-500 font-semibold">Presupuesto</span>
-                          <span className="font-mono font-bold text-[#00346F]">S/ {selectedOrder.costoTotal.toFixed(2)}</span>
+                      {/* Resumen económico rápido (oculto en Garantía Oficial) */}
+                      {isSelectedGarantia ? (
+                        <div className="px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-[11px] font-bold flex items-center gap-2">
+                          <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                          <span>Garantía Oficial — Cobertura de Fábrica (Sin cotización ni cobro al cliente: S/ 0.00)</span>
                         </div>
-                        <div className="px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200">
-                          <span className="block text-[10px] text-emerald-700 font-semibold">Adelanto en Caja</span>
-                          <span className="font-mono font-bold text-emerald-800">S/ {selectedOrder.adelantoPagado.toFixed(2)}</span>
+                      ) : (
+                        <div className="grid grid-cols-3 gap-2 pt-1 border-t border-slate-100 text-[11px]">
+                          <div className="px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200">
+                            <span className="block text-[10px] text-slate-500 font-semibold">Presupuesto</span>
+                            <span className="font-mono font-bold text-[#00346F]">S/ {selectedOrder.costoTotal.toFixed(2)}</span>
+                          </div>
+                          <div className="px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200">
+                            <span className="block text-[10px] text-emerald-700 font-semibold">Adelanto en Caja</span>
+                            <span className="font-mono font-bold text-emerald-800">S/ {selectedOrder.adelantoPagado.toFixed(2)}</span>
+                          </div>
+                          <div className="px-2.5 py-1.5 rounded-lg bg-blue-50 border border-blue-200">
+                            <span className="block text-[10px] text-blue-700 font-semibold">Saldo Pendiente</span>
+                            <span className="font-mono font-bold text-blue-900">
+                              S/ {Math.max(0, selectedOrder.costoTotal - selectedOrder.adelantoPagado).toFixed(2)}
+                            </span>
+                          </div>
                         </div>
-                        <div className="px-2.5 py-1.5 rounded-lg bg-blue-50 border border-blue-200">
-                          <span className="block text-[10px] text-blue-700 font-semibold">Saldo Pendiente</span>
-                          <span className="font-mono font-bold text-blue-900">
-                            S/ {Math.max(0, selectedOrder.costoTotal - selectedOrder.adelantoPagado).toFixed(2)}
-                          </span>
-                        </div>
-                      </div>
+                      )}
                     </div>
 
                     {/* Add Avance Form (For Technicians / Secretary) */}
@@ -3000,18 +3145,27 @@ _Por favor responda a este mensaje con SÍ para comenzar o indíquenos si tiene 
                           Subir Estado y Avance de Reparación
                         </div>
                         <div className="flex items-center gap-2">
-                          {(selectedOrder.estado === 'EN_DIAGNOSTICO' ||
-                            selectedOrder.estado === 'APROBADO_EN_REPARACION' ||
-                            selectedOrder.estado === 'ESPERA_REPUESTOS' ||
-                            selectedOrder.estado === 'REPARADO_PROBADO') && (
-                            <button
-                              type="button"
-                              onClick={() => setShowFallaAdicionalBox((prev) => !prev)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 transition-colors cursor-pointer"
-                            >
-                              <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
-                              Reportar Falla Adicional
-                            </button>
+                          {!isSelectedGarantia &&
+                            !isOrderFinishedLocked &&
+                            !isReceptionRole &&
+                            (selectedOrder.estado === 'EN_DIAGNOSTICO' ||
+                              selectedOrder.estado === 'APROBADO_EN_REPARACION' ||
+                              selectedOrder.estado === 'ESPERA_REPUESTOS' ||
+                              selectedOrder.estado === 'REPARADO_PROBADO') && (
+                              <button
+                                type="button"
+                                onClick={() => setShowFallaAdicionalBox((prev) => !prev)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 transition-colors cursor-pointer"
+                              >
+                                <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                                Reportar Falla Adicional
+                              </button>
+                            )}
+                          {isOrderFinishedLocked && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-300">
+                              <Lock className="w-3 h-3" />
+                              Orden Bloqueada
+                            </span>
                           )}
                           {currentUser.rol === 'TECNICO' && selectedOrder.estado === 'PRESUPUESTADO' && !isPresupuestoUnlocked && (
                             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
@@ -3142,7 +3296,69 @@ _Por favor responda a este mensaje con SÍ para comenzar o indíquenos si tiene 
                         )
                       )}
 
-                      {!(currentUser.rol === 'TECNICO' && selectedOrder.estado === 'PRESUPUESTADO') && (
+                      {selectedOrder.estado === 'ENTREGADO_COBRADO' ? (
+                        <div className="p-4 bg-slate-50 border-2 border-slate-200 rounded-xl space-y-1.5">
+                          <div className="flex items-center gap-2 text-slate-800 font-extrabold text-xs">
+                            <Lock className="w-4 h-4 text-emerald-600 shrink-0" />
+                            <span>✅ Orden Entregada al Cliente y Cerrada (Paso 8)</span>
+                          </div>
+                          <p className="text-[11px] text-slate-600 leading-relaxed">
+                            Este equipo ya fue entregado al cliente. La orden se encuentra bloqueada de forma definitiva y no admite modificaciones ni retrocesos de estado.
+                          </p>
+                        </div>
+                      ) : selectedOrder.estado === 'LISTO_ENTREGA' ? (
+                        <div className="p-4 bg-emerald-50/90 border-2 border-emerald-300 rounded-xl space-y-2.5">
+                          <div className="flex items-center gap-2 text-emerald-950 font-extrabold text-xs">
+                            <Lock className="w-4 h-4 text-emerald-700 shrink-0" />
+                            <span>🔒 Reparación Finalizada — Listo para Entrega en Recepción (Paso 7)</span>
+                          </div>
+                          <p className="text-[11px] text-emerald-900 leading-relaxed">
+                            {canConfirmDelivery
+                              ? 'El técnico completó el trabajo y bloqueó la orden para entrega. Confirme aquí cuando el cliente retire su equipo conforme para cerrar la orden (Paso 8).'
+                              : 'El equipo ya fue derivado a Recepción para su entrega al cliente. Esta orden se encuentra bloqueada y no se permiten más ediciones ni retrocesos desde taller.'}
+                          </p>
+                          {canConfirmDelivery && (
+                            <div className="pt-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const saldo = Math.max(0, selectedOrder.costoTotal - selectedOrder.adelantoPagado);
+                                  const resumenPago = isSelectedGarantia
+                                    ? 'Garantía Oficial (Costo S/ 0.00)'
+                                    : saldo > 0
+                                    ? `Saldo pendiente a cobrar en entrega: S/ ${saldo.toFixed(2)}`
+                                    : 'Sin saldo pendiente (S/ 0.00)';
+                                  if (
+                                    confirm(
+                                      `¿Confirmar que el cliente ${selectedOrder.clienteNombre} recogió su equipo ${selectedOrder.marca} ${selectedOrder.modelo} (${selectedOrder.codigo})?\n\n${resumenPago}\n\nLa orden pasará a "8. Entregado" y quedará cerrada.`
+                                    )
+                                  ) {
+                                    handleChangeOrderEstado(
+                                      'ENTREGADO_COBRADO',
+                                      '✅ Entrega confirmada en recepción',
+                                      `Equipo entregado conforme al cliente ${selectedOrder.clienteNombre} por ${currentUser.nombreCompleto}. ${resumenPago}.`
+                                    );
+                                  }
+                                }}
+                                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-xs inline-flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
+                              >
+                                <CheckCircle2 className="w-4 h-4" />
+                                Confirmar Entrega al Cliente (Paso 8)
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      ) : isReceptionRole ? (
+                        <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-1">
+                          <div className="flex items-center gap-2 text-slate-700 font-bold text-xs">
+                            <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                            <span>Solo lectura para Recepción en etapa técnica</span>
+                          </div>
+                          <p className="text-[11px] text-slate-500 leading-relaxed">
+                            Los avances y cambios de estado en taller corresponden únicamente al técnico asignado. Recepción confirma presupuestos (Paso 3) y la entrega final al cliente cuando el equipo pasa a <strong>Listo para Entrega</strong>.
+                          </p>
+                        </div>
+                      ) : !(currentUser.rol === 'TECNICO' && selectedOrder.estado === 'PRESUPUESTADO') && (
                         <form onSubmit={handleAddAvance} className="space-y-3">
                           <div>
                             <label className="block font-semibold text-slate-600 mb-1">
@@ -3159,7 +3375,14 @@ _Por favor responda a este mensaje con SÍ para comenzar o indíquenos si tiene 
                               }}
                               className="w-full p-2 bg-white border border-slate-300 rounded-lg font-bold text-slate-800"
                             >
-                              {currentUser.rol === 'TECNICO' &&
+                              {isSelectedGarantia ? (
+                                <>
+                                  <option value="EN_DIAGNOSTICO">2. En Diagnóstico (Validación de falla de fábrica)</option>
+                                  <option value="APROBADO_EN_REPARACION">4. En Gestión con Proveedor (RMA)</option>
+                                  <option value="REPARADO_PROBADO">6. Reparado / Reemplazado y Probado</option>
+                                  <option value="LISTO_ENTREGA">7. Listo para Entrega (Pasar a Recepción)</option>
+                                </>
+                              ) : currentUser.rol === 'TECNICO' &&
                               (selectedOrder.estado === 'RECEPCIONADO' || selectedOrder.estado === 'EN_DIAGNOSTICO') ? (
                                 <>
                                   <option value="EN_DIAGNOSTICO">2. En Diagnóstico (Revisando hardware)</option>
@@ -3186,8 +3409,8 @@ _Por favor responda a este mensaje con SÍ para comenzar o indíquenos si tiene 
                             </select>
                           </div>
 
-                          {/* BLOQUE SECUENCIAL DE PRESUPUESTO: aparece recién al elegir "3. Presupuestado" */}
-                          {newAvanceEstado === 'PRESUPUESTADO' && (
+                          {/* BLOQUE SECUENCIAL DE PRESUPUESTO: aparece recién al elegir "3. Presupuestado" (nunca en Garantía) */}
+                          {!isSelectedGarantia && newAvanceEstado === 'PRESUPUESTADO' && (
                             <div className="p-3.5 bg-blue-50/70 border-2 border-blue-200 rounded-xl space-y-3">
                               <div className="flex items-center justify-between border-b border-blue-200 pb-2">
                                 <span className="font-extrabold text-[#00346F] text-xs flex items-center gap-1.5">
@@ -3443,7 +3666,9 @@ _Por favor responda a este mensaje con SÍ para comenzar o indíquenos si tiene 
                       </span>
                     </div>
 
-                    {!(currentUser.rol === 'TECNICO' && selectedOrder.estado === 'PRESUPUESTADO' && !isPresupuestoUnlocked) && (
+                    {!isOrderFinishedLocked &&
+                      !isReceptionRole &&
+                      !(currentUser.rol === 'TECNICO' && selectedOrder.estado === 'PRESUPUESTADO' && !isPresupuestoUnlocked) && (
                       <div className="flex flex-col sm:flex-row sm:items-start gap-2">
                         {renderRepuestoSearchInput(false)}
 
@@ -3484,7 +3709,9 @@ _Por favor responda a este mensaje con SÍ para comenzar o indíquenos si tiene 
                             </div>
                             <div className="flex items-center gap-3 font-mono">
                               <span className="font-bold text-slate-900">S/ {r.total.toFixed(2)}</span>
-                              {!(currentUser.rol === 'TECNICO' && selectedOrder.estado === 'PRESUPUESTADO') && (
+                              {!isOrderFinishedLocked &&
+                                !isReceptionRole &&
+                                !(currentUser.rol === 'TECNICO' && selectedOrder.estado === 'PRESUPUESTADO') && (
                                 <button
                                   onClick={() => handleRemoveRepuesto(r.id)}
                                   className="text-red-500 hover:text-red-700 cursor-pointer"
@@ -3511,7 +3738,9 @@ _Por favor responda a este mensaje con SÍ para comenzar o indíquenos si tiene 
                       </span>
                     </div>
 
-                    {!(currentUser.rol === 'TECNICO' && selectedOrder.estado === 'PRESUPUESTADO' && !isPresupuestoUnlocked) && (
+                    {!isOrderFinishedLocked &&
+                      !isReceptionRole &&
+                      !(currentUser.rol === 'TECNICO' && selectedOrder.estado === 'PRESUPUESTADO' && !isPresupuestoUnlocked) && (
                       <div className="flex flex-col sm:flex-row gap-2">
                         <input
                           type="text"
@@ -3551,7 +3780,9 @@ _Por favor responda a este mensaje con SÍ para comenzar o indíquenos si tiene 
                             <span className="font-bold text-slate-800">{m.descripcion}</span>
                             <div className="flex items-center gap-3 font-mono">
                               <span className="font-bold text-slate-900">S/ {m.precio.toFixed(2)}</span>
-                              {!(currentUser.rol === 'TECNICO' && selectedOrder.estado === 'PRESUPUESTADO' && !isPresupuestoUnlocked) && (
+                              {!isOrderFinishedLocked &&
+                                !isReceptionRole &&
+                                !(currentUser.rol === 'TECNICO' && selectedOrder.estado === 'PRESUPUESTADO' && !isPresupuestoUnlocked) && (
                                 <button
                                   onClick={() => handleRemoveServicio(m.id)}
                                   className="text-red-500 hover:text-red-700 cursor-pointer"
@@ -3976,7 +4207,8 @@ _Por favor responda a este mensaje con SÍ para comenzar o indíquenos si tiene 
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
       {/* Modal de Registro Rápido de Cliente */}
       {isQuickClientModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 animate-in fade-in">
