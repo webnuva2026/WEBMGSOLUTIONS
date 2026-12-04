@@ -46,6 +46,7 @@ interface TicketIntakeModalProps {
   onSaveCliente?: (cliente: Cliente) => void;
   onShowToast: (title: string, message?: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
   initialClientId?: number;
+  activeSucursalId?: number | null;
 }
 
 export const TicketIntakeModal: React.FC<TicketIntakeModalProps> = ({
@@ -61,6 +62,7 @@ export const TicketIntakeModal: React.FC<TicketIntakeModalProps> = ({
   onSaveCliente,
   onShowToast,
   initialClientId,
+  activeSucursalId = null,
 }) => {
   // Estado de la modalidad: 'SERVICIO' (Regular) o 'GARANTIA' (Oficial)
   const [ingresoModo, setIngresoModo] = useState<'SERVICIO' | 'GARANTIA'>('SERVICIO');
@@ -571,39 +573,44 @@ export const TicketIntakeModal: React.FC<TicketIntakeModalProps> = ({
         : `Recepción ingresada en mostrador por ${currentUser.nombreCompleto}`;
 
       let newDbId = Date.now();
+      const targetSucursalId = activeSucursalId || currentUser.sucursalId || 1;
 
-      try {
-        const resOrder = await workshopService.createOrden({
-          clienteId: selectedClient.id,
-          sucursalId: currentUser.sucursalId || 1,
-          tipoEquipo: ingresoModo === 'GARANTIA' ? 'GARANTIA_OFICIAL' : newOrderTipo,
-          marca: finalMarca,
-          modelo: finalModelo,
-          numeroSerie: newOrderSerie.trim().toUpperCase() || 'S/N-SINDATO',
-          accesorios: newOrderAccesorios.length > 0 ? newOrderAccesorios : ['Solo equipo'],
-          fallaReportada: effectiveFalla.trim(),
-          prioridad: ingresoModo === 'GARANTIA' ? 'NORMAL' : newOrderPrioridad,
-          tecnicoId: assignedTech ? assignedTech.id : currentUser.id,
-          esGarantia: ingresoModo === 'GARANTIA',
-          costoServicio: 0,
-          adelantoPagado: finalAdelanto,
-          estadoEstetico: finalEstetico,
-          passwordEquipo: finalPassword,
-          especificacionesIngreso: detalleContextual,
-          observaciones: finalObservaciones,
-        });
-        if (resOrder.success) {
-          if (resOrder.codigo) code = resOrder.codigo;
-          if (resOrder.ordenId) newDbId = resOrder.ordenId;
-        }
-      } catch (err) {
-        console.warn('Persistencia MySQL fallback local:', err);
+      const resOrder = await workshopService.createOrden({
+        clienteId: selectedClient.id,
+        sucursalId: targetSucursalId,
+        tipoEquipo: ingresoModo === 'GARANTIA' ? 'GARANTIA_OFICIAL' : newOrderTipo,
+        marca: finalMarca,
+        modelo: finalModelo,
+        numeroSerie: newOrderSerie.trim().toUpperCase() || 'S/N-SINDATO',
+        accesorios: newOrderAccesorios.length > 0 ? newOrderAccesorios : ['Solo equipo'],
+        fallaReportada: effectiveFalla.trim(),
+        prioridad: ingresoModo === 'GARANTIA' ? 'NORMAL' : newOrderPrioridad,
+        tecnicoId: assignedTech ? assignedTech.id : currentUser.id,
+        esGarantia: ingresoModo === 'GARANTIA',
+        costoServicio: 0,
+        adelantoPagado: finalAdelanto,
+        estadoEstetico: finalEstetico,
+        passwordEquipo: finalPassword,
+        especificacionesIngreso: detalleContextual,
+        observaciones: finalObservaciones,
+      });
+
+      if (!resOrder.success) {
+        onShowToast(
+          'Error al registrar ticket',
+          resOrder.message || 'No se pudo guardar la orden en la base de datos. Intente nuevamente.',
+          'error'
+        );
+        return;
       }
+
+      if (resOrder.codigo) code = resOrder.codigo;
+      if (resOrder.ordenId) newDbId = resOrder.ordenId;
 
       const newOrder: OrdenServicio = {
         id: newDbId,
         codigo: code,
-        sucursalId: currentUser.sucursalId || 1,
+        sucursalId: targetSucursalId,
         sucursalNombre: currentUser.sucursalNombre || 'Principal - Chiclayo Centro',
         clienteId: selectedClient.id,
         clienteNombre: selectedClient.razonSocial,

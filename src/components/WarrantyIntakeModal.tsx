@@ -24,6 +24,8 @@ interface WarrantyIntakeModalProps {
   isOpen: boolean;
   onClose: () => void;
   currentUser: Usuario;
+  usuarios?: Usuario[];
+  activeSucursalId?: number | null;
   onShowToast: (title: string, message?: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
   onConvertToService?: (serie: string, marca?: string, modelo?: string) => void;
   onOrderCreated?: (orden: any) => void;
@@ -33,10 +35,27 @@ export const WarrantyIntakeModal: React.FC<WarrantyIntakeModalProps> = ({
   isOpen,
   onClose,
   currentUser,
+  usuarios = [],
+  activeSucursalId = null,
   onShowToast,
   onConvertToService,
   onOrderCreated,
 }) => {
+  const tecnicosActivos = React.useMemo(
+    () =>
+      usuarios.filter(
+        (u) =>
+          u.estado === 'ACTIVO' &&
+          (u.rol === 'TECNICO' || (u.rolNombre && u.rolNombre.toUpperCase().includes('TÉCNICO')))
+      ),
+    [usuarios]
+  );
+  const [tecnicoAsignadoId, setTecnicoAsignadoId] = useState<number | ''>('');
+  React.useEffect(() => {
+    if (!tecnicoAsignadoId && tecnicosActivos.length > 0) {
+      setTecnicoAsignadoId(tecnicosActivos[0].id);
+    }
+  }, [tecnicosActivos, tecnicoAsignadoId]);
   const [serieInput, setSerieInput] = useState('');
   const [verificando, setVerificando] = useState(false);
   const [resultado, setResultado] = useState<ResultadoGarantia | null>(null);
@@ -141,6 +160,8 @@ export const WarrantyIntakeModal: React.FC<WarrantyIntakeModalProps> = ({
         observacionesEsteticas: observacionesEsteticas.trim(),
         checklistFisico,
         usuarioRecibeId: currentUser.id,
+        sucursalId: activeSucursalId || currentUser.sucursalId || 1,
+        tecnicoId: Number(tecnicoAsignadoId) || tecnicosActivos[0]?.id || undefined,
       };
 
       const res = await warrantyService.registrarIngreso(payload);
@@ -548,6 +569,27 @@ export const WarrantyIntakeModal: React.FC<WarrantyIntakeModalProps> = ({
                             className="w-full p-2 bg-white border border-slate-300 rounded-lg text-xs"
                           />
                         </div>
+                      </div>
+
+                      <div>
+                        <label className="block font-bold text-slate-700 uppercase text-[10px] mb-1">
+                          Técnico Asignado para Gestión RMA *
+                        </label>
+                        <select
+                          value={tecnicoAsignadoId}
+                          onChange={(e) => setTecnicoAsignadoId(Number(e.target.value))}
+                          className="w-full p-2 bg-white border border-slate-300 rounded-lg text-xs font-medium"
+                        >
+                          {tecnicosActivos.length === 0 ? (
+                            <option value="">Asignación automática de sede</option>
+                          ) : (
+                            tecnicosActivos.map((t) => (
+                              <option key={t.id} value={t.id}>
+                                {t.nombreCompleto}
+                              </option>
+                            ))
+                          )}
+                        </select>
                       </div>
 
                       <div>

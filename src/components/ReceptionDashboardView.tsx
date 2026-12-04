@@ -37,6 +37,7 @@ interface ReceptionDashboardViewProps {
   onSaveCliente?: (cliente: Cliente) => void;
   onShowToast?: (title: string, message?: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
   readOnly?: boolean;
+  activeSucursalId?: number | null;
 }
 
 const ESTADO_LABELS: Record<string, { label: string; bg: string; text: string }> = {
@@ -72,6 +73,7 @@ export const ReceptionDashboardView: React.FC<ReceptionDashboardViewProps> = ({
   onSaveCliente,
   onShowToast,
   readOnly = false,
+  activeSucursalId = null,
 }) => {
 
   const [isTicketModalOpen, setIsTicketModalOpen] = useState(false);
@@ -744,6 +746,8 @@ export const ReceptionDashboardView: React.FC<ReceptionDashboardViewProps> = ({
           isOpen={isWarrantyModalOpen}
           onClose={() => setIsWarrantyModalOpen(false)}
           currentUser={currentUser}
+          usuarios={usuarios}
+          activeSucursalId={activeSucursalId}
           onShowToast={onShowToast || ((_t, _m) => { })}
           onConvertToService={() => {
             onOpenServices();
@@ -755,8 +759,9 @@ export const ReceptionDashboardView: React.FC<ReceptionDashboardViewProps> = ({
               ) || clientes[0];
 
               const fullOrder: OrdenServicio = {
-                id: Date.now(),
+                id: nuevaOrden.id || Date.now(),
                 codigo: nuevaOrden.codigo || 'GAR-00001',
+                sucursalId: nuevaOrden.sucursalId || activeSucursalId || currentUser.sucursalId || 1,
                 clienteId: matchedClient?.id || 1,
                 clienteNombre: nuevaOrden.cliente || matchedClient?.razonSocial || 'Cliente en Garantía',
                 clienteDocumento: matchedClient?.numeroDocumento || '00000000',
@@ -764,14 +769,15 @@ export const ReceptionDashboardView: React.FC<ReceptionDashboardViewProps> = ({
                 tipoEquipo: 'GARANTIA_OFICIAL',
                 marca: nuevaOrden.marca || 'MG SOLUTIONS',
                 modelo: nuevaOrden.modelo || nuevaOrden.producto || 'Equipo en Garantía',
-                numeroSerie: nuevaOrden.serie || 'S/N-SINDATO',
+                numeroSerie: nuevaOrden.numeroSerie || nuevaOrden.serie || 'S/N-SINDATO',
                 passwordEquipo: 'No aplica',
                 accesoriosDejados: ['Cargador original'],
                 fallaReportada: nuevaOrden.falla || 'Falla reclamada por garantía',
-                estadoEstetico: 'Inspección conforme. Sin golpes ni líquidos.',
+                estadoEstetico: 'Inspección conforme',
+                especificacionesIngreso: nuevaOrden.especificacionesIngreso || '',
                 prioridad: 'NORMAL',
-                tecnicoId: currentUser.id,
-                tecnicoNombre: currentUser.nombreCompleto,
+                tecnicoId: nuevaOrden.tecnicoId || currentUser.id,
+                tecnicoNombre: nuevaOrden.tecnicoNombre || currentUser.nombreCompleto,
                 recepcionadoPorId: currentUser.id,
                 recepcionadoPorNombre: currentUser.nombreCompleto,
                 fechaIngreso: nuevaOrden.fecha || new Date().toLocaleString('es-PE'),
@@ -807,6 +813,7 @@ export const ReceptionDashboardView: React.FC<ReceptionDashboardViewProps> = ({
           isOpen={isTicketModalOpen}
           onClose={() => setIsTicketModalOpen(false)}
           currentUser={currentUser}
+          activeSucursalId={activeSucursalId}
           clientes={clientes}
           usuarios={usuarios}
           categorias={categorias}

@@ -85,6 +85,7 @@ interface TechnicalWorkshopViewProps {
   preselectedClientId?: number;
   onClearPreselectedClient?: () => void;
   readOnly?: boolean;
+  activeSucursalId?: number | null;
 }
 
 const ESTADOS_CONFIG: Record<
@@ -173,6 +174,7 @@ export const TechnicalWorkshopView: React.FC<TechnicalWorkshopViewProps> = ({
   preselectedClientId,
   onClearPreselectedClient,
   readOnly = false,
+  activeSucursalId = null,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('TODOS');
@@ -1010,11 +1012,12 @@ export const TechnicalWorkshopView: React.FC<TechnicalWorkshopViewProps> = ({
       ? (garantiaResultado?.producto?.nombre || (newOrderModelo.trim() ? newOrderModelo : 'Equipo en Garantía')).trim()
       : newOrderModelo.trim();
 
+    const targetSucursalId = activeSucursalId || currentUser.sucursalId || 1;
     let newDbId = Date.now();
     try {
       const resOrder = await workshopService.createOrden({
         clienteId: cliente.id,
-        sucursalId: currentUser.sucursalId || 1,
+        sucursalId: targetSucursalId,
         tipoEquipo: ingresoModo === 'GARANTIA' ? 'GARANTIA_OFICIAL' : newOrderTipo,
         marca: finalMarca,
         modelo: finalModelo,
@@ -1026,22 +1029,25 @@ export const TechnicalWorkshopView: React.FC<TechnicalWorkshopViewProps> = ({
         esGarantia: ingresoModo === 'GARANTIA',
         costoServicio: 0,
         adelantoPagado: ingresoModo === 'GARANTIA' ? 0 : Math.max(0, Number(newOrderAdelanto) || 0),
-        estadoEstetico: newOrderEstetico.trim() || 'Sin observaciones estéticas',
+        estadoEstetico: newOrderEstetico.trim() || 'Conforme',
         passwordEquipo: ingresoModo === 'GARANTIA' ? 'No aplica' : (newOrderPassword.trim() || 'Sin clave'),
         observaciones: `Recepción ingresada por ${currentUser.nombreCompleto}`,
       });
-      if (resOrder.success) {
-        if (resOrder.codigo) code = resOrder.codigo;
-        if (resOrder.ordenId) newDbId = resOrder.ordenId;
+      if (!resOrder.success) {
+        onShowToast('Error al guardar orden', resOrder.message || 'No se pudo guardar en MySQL.', 'error');
+        return;
       }
-    } catch (err) {
-      console.warn('Persistencia MySQL fallback local:', err);
+      if (resOrder.codigo) code = resOrder.codigo;
+      if (resOrder.ordenId) newDbId = resOrder.ordenId;
+    } catch (err: any) {
+      onShowToast('Error de conexión', err?.message || 'No se pudo guardar la orden en MySQL.', 'error');
+      return;
     }
 
     const newOrder: OrdenServicio = {
       id: newDbId,
       codigo: code,
-      sucursalId: currentUser.sucursalId || 1,
+      sucursalId: targetSucursalId,
       sucursalNombre: currentUser.sucursalNombre || 'Principal - Chiclayo Centro',
       clienteId: cliente.id,
       clienteNombre: cliente.razonSocial,

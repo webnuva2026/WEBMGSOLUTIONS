@@ -1198,6 +1198,7 @@ export function App() {
               onSaveOrden={handleSaveOrden}
               onSaveCliente={handleSaveCliente}
               onShowToast={showToast}
+              activeSucursalId={selectedSedeId}
             />
           )}
 
@@ -1255,6 +1256,7 @@ export function App() {
               onSaveCliente={handleSaveCliente}
               preselectedClientId={serviceClientId}
               onClearPreselectedClient={() => setServiceClientId(undefined)}
+              activeSucursalId={selectedSedeId}
             />
           )}
 

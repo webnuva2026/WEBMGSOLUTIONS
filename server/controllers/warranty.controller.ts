@@ -175,6 +175,8 @@ export async function registrarIngresoGarantia(req: Request, res: Response): Pro
       observacionesEsteticas,
       checklistFisico, // { pantallaRota: false, liquidos: false, golpes: false, sellosViolados: false }
       usuarioRecibeId,
+      sucursalId,
+      tecnicoId,
     } = req.body;
 
     if (!numeroSerie || !fallaReclamada) {
@@ -202,9 +204,9 @@ export async function registrarIngresoGarantia(req: Request, res: Response): Pro
 
     await connection.beginTransaction();
 
-    // 1. Obtener datos de la garantía y cliente real de la venta
+    // 1. Obtener datos de la garantía, producto y cliente real de la venta
     const [garantiaRows] = await connection.query<RowDataPacket[]>(
-      `SELECT psg.id, psg.venta_id, v.cliente_id,
+      `SELECT psg.id, psg.producto_id, psg.venta_id, v.cliente_id, v.sucursal_id AS venta_sucursal_id,
               COALESCE(NULLIF(TRIM(c.razon_social), ''), CONCAT(COALESCE(p.nombres, ''), ' ', COALESCE(p.apellidos, ''))) AS cliente_nombre,
               COALESCE(c.ruc, p.dni, '') AS cliente_documento,
               p.telefono AS cliente_telefono
@@ -220,6 +222,59 @@ export async function registrarIngresoGarantia(req: Request, res: Response): Pro
     const titularNombre = garantiaRows[0]?.cliente_nombre || clienteNombre || 'Titular';
     const titularDoc = garantiaRows[0]?.cliente_documento || '';
     const titularTel = clienteTelefono || garantiaRows[0]?.cliente_telefono || 'N/A';
+    const targetSucursalId =
+      Number(sucursalId) ||
+      Number((req as any).user?.sucursalId) ||
+      Number(garantiaRows[0]?.venta_sucursal_id) ||
+      1;
+
+    // Resolver técnico asignado (enviado desde UI o primer técnico activo de la sede)
+    let finalTecnicoId = Number(tecnicoId);
+    let finalTecnicoNombre = 'Especialista Asignado';
+    if (!finalTecnicoId || isNaN(finalTecnicoId)) {
+      const [tecRows] = await connection.query<RowDataPacket[]>(
+        `SELECT u.id, u.nombre_completo FROM usuarios u
+         JOIN roles r ON u.rol_id = r.id
+         WHERE r.codigo = 'TECNICO' AND u.estado_id = 1
+         ORDER BY (u.sucursal_id = ?) DESC, u.id ASC LIMIT 1`,
+        [targetSucursalId]
+      );
+      if (tecRows.length > 0) {
+        finalTecnicoId = tecRows[0].id;
+        finalTecnicoNombre = tecRows[0].nombre_completo;
+      } else {
+        finalTecnicoId = Number(usuarioRecibeId) || 1;
+      }
+    } else {
+      const [tecInfo] = await connection.query<RowDataPacket[]>(
+        'SELECT nombre_completo FROM usuarios WHERE id = ? LIMIT 1',
+        [finalTecnicoId]
+      );
+      if (tecInfo.length > 0) finalTecnicoNombre = tecInfo[0].nombre_completo;
+    }
+
+    // Buscar proveedor de la última compra del producto para gestión RMA del técnico
+    let especificacionesRma = '';
+    if (garantiaRows[0]?.producto_id) {
+      try {
+        const [provRows] = await connection.query<RowDataPacket[]>(
+          `SELECT prov.razon_social, prov.ruc, prov.telefono, prov.email, comp.codigo AS compra_codigo, comp.fecha_compra
+           FROM detalle_compras dc
+           JOIN compras comp ON dc.compra_id = comp.id
+           JOIN proveedores prov ON comp.proveedor_id = prov.id
+           WHERE dc.producto_id = ? AND comp.estado_id != 2
+           ORDER BY comp.fecha_compra DESC, comp.id DESC LIMIT 1`,
+          [garantiaRows[0].producto_id]
+        );
+        if (provRows.length > 0) {
+          const pr = provRows[0];
+          const fechaStr = pr.fecha_compra ? ` (${new Date(pr.fecha_compra).toLocaleDateString('es-PE')})` : '';
+          especificacionesRma = `[PROVEEDOR_RMA] Razón Social: ${pr.razon_social || 'No registrado'} | RUC: ${pr.ruc || '-'} | Tel: ${pr.telefono || '-'} | Email: ${pr.email || '-'} | Compra: ${pr.compra_codigo || '-'}${fechaStr}`;
+        }
+      } catch (provErr) {
+        console.warn('No se pudo obtener proveedor RMA en registrarIngresoGarantia:', provErr);
+      }
+    }
 
     // 2. Generar código correlativo de orden de garantía
     const [maxRows] = await connection.query<RowDataPacket[]>(
@@ -250,16 +305,41 @@ export async function registrarIngresoGarantia(req: Request, res: Response): Pro
     const fechaPromesa = new Date();
     fechaPromesa.setDate(fechaPromesa.getDate() + 3); // 3 días para evaluación de garantía
 
-    const obsTexto = `[INGRESO POR GARANTÍA OFICIAL]\nEstado Estético: ${observacionesEsteticas || 'Normal'}\nCliente: ${titularNombre} (Doc: ${titularDoc} | Tel: ${titularTel})\nChecklist: Sin caídas, sin humedad, sellos íntegros.`;
+    const obsTexto = `[INGRESO POR GARANTÍA OFICIAL]${especificacionesRma ? `\n${especificacionesRma}` : ''}\nCliente: ${titularNombre} (Doc: ${titularDoc} | Tel: ${titularTel})\nChecklist: Sin caídas, sin humedad, sellos íntegros.`;
 
     const [ordenInsert] = await connection.query<ResultSetHeader>(
       `INSERT INTO ordenes_servicio (
-         codigo, cliente_id, equipo_id, usuario_recibe_id,
-         descripcion_falla, costo_servicio, estado_orden_id, prioridad_id,
+         codigo, cliente_id, sucursal_id, equipo_id, usuario_recibe_id, usuario_tecnico_id,
+         descripcion_falla, costo_servicio, especificaciones_ingreso, estado_orden_id, prioridad_id,
          fecha_ingreso, fecha_promesa, observaciones
-       ) VALUES (?, ?, ?, ?, ?, 0.00, 1, 2, NOW(), ?, ?)`,
-      [codigoOrden, clienteRealId, equipoId, usuarioRecibeId || 1, fallaReclamada, fechaPromesa, obsTexto]
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, 0.00, ?, 1, 2, NOW(), ?, ?)`,
+      [
+        codigoOrden,
+        clienteRealId,
+        targetSucursalId,
+        equipoId,
+        usuarioRecibeId || 1,
+        finalTecnicoId,
+        fallaReclamada,
+        especificacionesRma || null,
+        fechaPromesa,
+        obsTexto,
+      ]
     );
+
+    try {
+      await connection.query(
+        `INSERT INTO orden_bitacora (orden_id, usuario_id, autor_nombre, autor_rol, titulo, descripcion, estado_nuevo, fecha)
+         VALUES (?, ?, 'Recepción', 'RECEPCION', 'Ingreso por Garantía Oficial', ?, 'RECEPCIONADO', NOW())`,
+        [
+          ordenInsert.insertId,
+          usuarioRecibeId || 1,
+          `Equipo en garantía ingresado con falla: "${fallaReclamada}". Asignado a: ${finalTecnicoNombre}.`,
+        ]
+      );
+    } catch {
+      /* ignorar si falla bitácora */
+    }
 
     await connection.commit();
 
@@ -269,6 +349,10 @@ export async function registrarIngresoGarantia(req: Request, res: Response): Pro
       orden: {
         id: ordenInsert.insertId,
         codigo: codigoOrden,
+        sucursalId: targetSucursalId,
+        tecnicoId: finalTecnicoId,
+        tecnicoNombre: finalTecnicoNombre,
+        especificacionesIngreso: especificacionesRma,
         numeroSerie,
         marca,
         modelo,
