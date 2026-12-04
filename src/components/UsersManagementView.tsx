@@ -62,16 +62,20 @@ const DEFAULT_ROLE_LABELS: Record<string, { label: string; bg: string; text: str
   SECRETARIA: { label: 'Secretaría / Recepción', bg: 'bg-pink-100', text: 'text-pink-800' },
   TECNICO: { label: 'Técnico de Taller', bg: 'bg-emerald-100', text: 'text-emerald-800' },
   FACTURADOR: { label: 'Ventas', bg: 'bg-blue-100', text: 'text-[#00346F]' },
-  ALMACEN: { label: 'Jefe de Almacén', bg: 'bg-amber-100', text: 'text-amber-800' },
+  ALMACEN: { label: 'Almacén', bg: 'bg-amber-100', text: 'text-amber-800' },
   CAJERO: { label: 'Cajero / Tesorería', bg: 'bg-slate-100', text: 'text-slate-800' },
 };
 
 const getRoleBadge = (rolCodigo: string, rolNombre?: string) => {
+  const cleanNombre = rolNombre?.trim();
   if (DEFAULT_ROLE_LABELS[rolCodigo]) {
-    return DEFAULT_ROLE_LABELS[rolCodigo];
+    return {
+      ...DEFAULT_ROLE_LABELS[rolCodigo],
+      label: cleanNombre || DEFAULT_ROLE_LABELS[rolCodigo].label,
+    };
   }
   return {
-    label: rolNombre || rolCodigo,
+    label: cleanNombre || rolCodigo,
     bg: 'bg-teal-100',
     text: 'text-teal-800',
   };
