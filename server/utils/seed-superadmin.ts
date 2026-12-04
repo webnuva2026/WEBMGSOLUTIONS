@@ -527,6 +527,63 @@ export async function seedSuperAdmin(): Promise<void> {
         console.warn('⚠️ No se pudo ejecutar bloque delete_test_users_utp_2026_12_04:', delOuterErr);
       }
 
+      // Migración puntual: eliminar productos huérfanos fuera del Catálogo Maestro (modelo_id NULL o inexistente y stock 0)
+      try {
+        const ORPHAN_PROD_KEY = 'cleanup_orphan_products_2026_12_04';
+        await pool.query(`
+          CREATE TABLE IF NOT EXISTS _catalog_seeds (
+            seed_key VARCHAR(100) PRIMARY KEY,
+            applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+          )
+        `);
+        const [orphanDone] = await pool.query<RowDataPacket[]>(
+          'SELECT seed_key FROM _catalog_seeds WHERE seed_key = ? LIMIT 1',
+          [ORPHAN_PROD_KEY]
+        );
+        if (orphanDone.length === 0) {
+          const orphanConn = await pool.getConnection();
+          try {
+            await orphanConn.query('SET FOREIGN_KEY_CHECKS = 0');
+            const [orphanRows] = await orphanConn.query<RowDataPacket[]>(
+              `SELECT p.id, p.codigo, p.nombre
+               FROM productos p
+               LEFT JOIN modelos mo ON p.modelo_id = mo.id
+               LEFT JOIN (
+                 SELECT producto_id, COALESCE(SUM(stock), 0) AS total_stock
+                 FROM producto_stock_sede
+                 GROUP BY producto_id
+               ) st ON st.producto_id = p.id
+               WHERE (p.modelo_id IS NULL OR mo.id IS NULL OR p.codigo IN ('PRD-171380', 'PRD-656777'))
+                 AND COALESCE(st.total_stock, 0) = 0`
+            );
+            for (const op of orphanRows) {
+              try {
+                await orphanConn.query('DELETE FROM producto_stock_sede WHERE producto_id = ?', [op.id]);
+              } catch {}
+              try {
+                await orphanConn.query('DELETE FROM producto_unidades WHERE producto_id = ?', [op.id]);
+              } catch {}
+              try {
+                await orphanConn.query('DELETE FROM producto_detalle WHERE producto_id = ?', [op.id]);
+              } catch {}
+              await orphanConn.query('DELETE FROM productos WHERE id = ?', [op.id]);
+              console.log(`✅ Producto huérfano eliminado: [${op.codigo}] ${op.nombre}`);
+            }
+            await orphanConn.query('SET FOREIGN_KEY_CHECKS = 1');
+            await pool.query('INSERT IGNORE INTO _catalog_seeds (seed_key) VALUES (?)', [ORPHAN_PROD_KEY]);
+          } catch (orphErr) {
+            try {
+              await orphanConn.query('SET FOREIGN_KEY_CHECKS = 1');
+            } catch {}
+            console.warn('⚠️ Error limpiando productos huérfanos:', orphErr);
+          } finally {
+            orphanConn.release();
+          }
+        }
+      } catch (orphOuterErr) {
+        console.warn('⚠️ No se pudo ejecutar cleanup_orphan_products_2026_12_04:', orphOuterErr);
+      }
+
       console.log(`✅ Super Administrador activo confirmado: ${owner.email} (ID ${owner.id}). Contraseña y 2FA preservados.`);
       return;
     }

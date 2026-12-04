@@ -77,7 +77,7 @@ export const WarehouseInventoryView: React.FC<WarehouseInventoryViewProps> = ({
 
   // Filtros
   const [selectedCategoriaId, setSelectedCategoriaId] = useState<number | 'ALL'>('ALL');
-  const [selectedMarcaId, setSelectedMarcaId] = useState<number | 'ALL'>('ALL');
+  const [selectedMarcaNombre, setSelectedMarcaNombre] = useState<string>('ALL');
   const [selectedSedeFilter, setSelectedSedeFilter] = useState<number | 'ALL'>('ALL');
   const [selectedDestino, setSelectedDestino] = useState<'ALL' | 'VENTA' | 'SERVICIO_TALLER' | 'MIXTO'>('ALL');
   const [filtroCondicion, setFiltroCondicion] = useState<'ALL' | 'CON_CUARENTENA' | 'SOLO_DISPONIBLES' | 'STOCK_BAJO'>('ALL');
@@ -332,8 +332,11 @@ export const WarehouseInventoryView: React.FC<WarehouseInventoryViewProps> = ({
       if (selectedCategoriaId !== 'ALL' && item.categoria.id !== selectedCategoriaId) {
         return false;
       }
-      // Filtro Marca
-      if (selectedMarcaId !== 'ALL' && item.marca.id !== selectedMarcaId) {
+      // Filtro Marca (por nombre único deduplicado)
+      if (
+        selectedMarcaNombre !== 'ALL' &&
+        (item.marca.nombre || '').trim().toUpperCase() !== selectedMarcaNombre.trim().toUpperCase()
+      ) {
         return false;
       }
       // Filtro Destino
@@ -366,7 +369,7 @@ export const WarehouseInventoryView: React.FC<WarehouseInventoryViewProps> = ({
       }
       return true;
     });
-  }, [inventario, selectedCategoriaId, selectedMarcaId, selectedDestino, filtroCondicion, searchTerm]);
+  }, [inventario, selectedCategoriaId, selectedMarcaNombre, selectedDestino, filtroCondicion, searchTerm]);
 
   // Catálogos activos (excluyen los desactivados/inactivos)
   const categoriasActivas = useMemo(() => {
@@ -376,6 +379,61 @@ export const WarehouseInventoryView: React.FC<WarehouseInventoryViewProps> = ({
   const marcasActivas = useMemo(() => {
     return marcas.filter((m) => m.estado === 'ACTIVO' || m.estadoId === 1);
   }, [marcas]);
+
+  // Categorías filtradas según DESTINO y organizadas por jerarquía (Principales vs Repuestos por equipo)
+  const categoriasAgrupadasFiltro = useMemo(() => {
+    const filtradas = categoriasActivas.filter((c) => {
+      if (selectedDestino === 'ALL') return true;
+      if (selectedDestino === 'VENTA') return Boolean(c.esVenta) && !Boolean(c.esRepuestoTaller);
+      if (selectedDestino === 'SERVICIO_TALLER') return Boolean(c.esRepuestoTaller);
+      if (selectedDestino === 'MIXTO') return Boolean(c.esVenta) && Boolean(c.esRepuestoTaller);
+      return true;
+    });
+
+    const principales = filtradas
+      .filter((c) => !c.categoriaPadreId)
+      .sort((a, b) => a.nombre.localeCompare(b.nombre));
+
+    const repuestosMap = new Map<string, Categoria[]>();
+    for (const c of filtradas) {
+      if (c.categoriaPadreId) {
+        const padreNom =
+          c.categoriaPadreNombre ||
+          categoriasActivas.find((p) => p.id === c.categoriaPadreId)?.nombre ||
+          'EQUIPO';
+        const groupKey = `Repuestos de ${padreNom}`;
+        if (!repuestosMap.has(groupKey)) repuestosMap.set(groupKey, []);
+        repuestosMap.get(groupKey)!.push(c);
+      }
+    }
+    for (const list of repuestosMap.values()) {
+      list.sort((a, b) => a.nombre.localeCompare(b.nombre));
+    }
+
+    return {
+      filtradas,
+      principales,
+      gruposRepuestos: Array.from(repuestosMap.entries()).sort(([a], [b]) => a.localeCompare(b)),
+    };
+  }, [categoriasActivas, selectedDestino]);
+
+  // Marcas únicas deduplicadas por nombre para evitar repeticiones (ASUS, EPSON, HP...)
+  const marcasUnicasFiltro = useMemo(() => {
+    const allowedCatIds =
+      selectedCategoriaId !== 'ALL'
+        ? new Set([selectedCategoriaId])
+        : new Set(categoriasAgrupadasFiltro.filtradas.map((c) => c.id));
+
+    const uniqueNames = new Map<string, string>();
+    for (const m of marcasActivas) {
+      if (m.categoriaId && !allowedCatIds.has(m.categoriaId)) continue;
+      const clean = (m.nombre || '').trim();
+      if (!clean) continue;
+      const key = clean.toUpperCase();
+      if (!uniqueNames.has(key)) uniqueNames.set(key, clean);
+    }
+    return Array.from(uniqueNames.values()).sort((a, b) => a.localeCompare(b));
+  }, [marcasActivas, selectedCategoriaId, categoriasAgrupadasFiltro]);
 
   const modelosActivos = useMemo(() => {
     return modelos.filter((m) => m.estado === 'ACTIVO' || m.estadoId === 1);
@@ -514,43 +572,52 @@ export const WarehouseInventoryView: React.FC<WarehouseInventoryViewProps> = ({
               </select>
             </div>
 
-            {/* Selector de Categoría */}
+            {/* Selector de Categoría (agrupado por Principales y Repuestos de Equipo) */}
             <div>
               <select
                 value={selectedCategoriaId}
                 onChange={(e) => {
                   const val = e.target.value === 'ALL' ? 'ALL' : Number(e.target.value);
                   setSelectedCategoriaId(val);
+                  setSelectedMarcaNombre('ALL');
                 }}
                 className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-semibold text-slate-700 focus:border-[#00346F] focus:outline-none focus:ring-1 focus:ring-[#00346F]"
               >
                 <option value="ALL">📁 Todas las Categorías</option>
-                {categoriasActivas.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.nombre} {c.id <= 3 ? '🔍 (Exige Serie)' : ''}
-                  </option>
+                {categoriasAgrupadasFiltro.principales.length > 0 && (
+                  <optgroup label="📦 Categorías Principales">
+                    {categoriasAgrupadasFiltro.principales.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.nombre}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {categoriasAgrupadasFiltro.gruposRepuestos.map(([groupLabel, cats]) => (
+                  <optgroup key={groupLabel} label={`🔧 ${groupLabel}`}>
+                    {cats.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.nombre}
+                      </option>
+                    ))}
+                  </optgroup>
                 ))}
               </select>
             </div>
 
-            {/* Selector de Marca */}
+            {/* Selector de Marca (sin duplicados) */}
             <div>
               <select
-                value={selectedMarcaId}
-                onChange={(e) => {
-                  const val = e.target.value === 'ALL' ? 'ALL' : Number(e.target.value);
-                  setSelectedMarcaId(val);
-                }}
+                value={selectedMarcaNombre}
+                onChange={(e) => setSelectedMarcaNombre(e.target.value)}
                 className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-semibold text-slate-700 focus:border-[#00346F] focus:outline-none focus:ring-1 focus:ring-[#00346F]"
               >
                 <option value="ALL">🏷️ Todas las Marcas</option>
-                {marcasActivas
-                  .filter((m) => selectedCategoriaId === 'ALL' || m.categoriaId === selectedCategoriaId)
-                  .map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.nombre}
-                    </option>
-                  ))}
+                {marcasUnicasFiltro.map((nombreMarca) => (
+                  <option key={nombreMarca} value={nombreMarca}>
+                    {nombreMarca}
+                  </option>
+                ))}
               </select>
             </div>
 
@@ -580,8 +647,12 @@ export const WarehouseInventoryView: React.FC<WarehouseInventoryViewProps> = ({
               <button
                 key={d.id}
                 type="button"
-                onClick={() => setSelectedDestino(d.id as any)}
-                className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${selectedDestino === d.id
+                onClick={() => {
+                  setSelectedDestino(d.id as any);
+                  setSelectedCategoriaId('ALL');
+                  setSelectedMarcaNombre('ALL');
+                }}
+                className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${selectedDestino === d.id
                   ? 'bg-[#00346F] text-white shadow-sm'
                   : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                   }`}
@@ -591,7 +662,7 @@ export const WarehouseInventoryView: React.FC<WarehouseInventoryViewProps> = ({
             ))}
 
             {(selectedCategoriaId !== 'ALL' ||
-              selectedMarcaId !== 'ALL' ||
+              selectedMarcaNombre !== 'ALL' ||
               selectedDestino !== 'ALL' ||
               filtroCondicion !== 'ALL' ||
               searchTerm) && (
@@ -599,7 +670,7 @@ export const WarehouseInventoryView: React.FC<WarehouseInventoryViewProps> = ({
                   type="button"
                   onClick={() => {
                     setSelectedCategoriaId('ALL');
-                    setSelectedMarcaId('ALL');
+                    setSelectedMarcaNombre('ALL');
                     setSelectedDestino('ALL');
                     setFiltroCondicion('ALL');
                     setSearchTerm('');
