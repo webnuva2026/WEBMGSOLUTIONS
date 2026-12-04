@@ -176,18 +176,6 @@ export const WarehouseDashboardView: React.FC<WarehouseDashboardViewProps> = ({
               </span>
             )}
           </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('resumen')}
-            className={`flex items-center gap-2 border-b-2 px-4 py-3 text-xs font-bold transition cursor-pointer ${activeTab === 'resumen'
-              ? 'border-[#00346F] text-[#00346F] bg-slate-50/80 rounded-t-xl'
-              : 'border-transparent text-slate-500 hover:text-slate-700'
-              }`}
-          >
-            <BarChart3 className="h-4 w-4" />
-            Métricas & Transferencias entre Sedes
-          </button>
         </div>
       </div>
 

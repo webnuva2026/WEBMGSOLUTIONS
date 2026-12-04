@@ -178,6 +178,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
   const [catModelos, setCatModelos] = useState<Modelo[]>([]);
   const [catFiltroCategoria, setCatFiltroCategoria] = useState<number | ''>('');
   const [catFiltroMarca, setCatFiltroMarca] = useState<number | ''>('');
+  const [tipoPedidoFiltro, setTipoPedidoFiltro] = useState<'TODOS' | 'VENTA' | 'REPUESTO' | 'MIXTO'>('TODOS');
   const [catModeloSel, setCatModeloSel] = useState<Modelo | null>(null);
   const [catPrecioVenta, setCatPrecioVenta] = useState<string>('');
   const [catDestino, setCatDestino] = useState<'VENTA' | 'SERVICIO_TALLER' | 'MIXTO'>('VENTA');
@@ -209,6 +210,16 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
       active = false;
     };
   }, []);
+
+  const catCategoriasFiltradas = useMemo(() => {
+    return catCategorias.filter((c) => {
+      if (tipoPedidoFiltro === 'TODOS') return true;
+      if (tipoPedidoFiltro === 'VENTA') return Boolean(c.esVenta) && !Boolean(c.esRepuestoTaller);
+      if (tipoPedidoFiltro === 'REPUESTO') return Boolean(c.esRepuestoTaller);
+      if (tipoPedidoFiltro === 'MIXTO') return Boolean(c.esVenta) && Boolean(c.esRepuestoTaller);
+      return true;
+    });
+  }, [catCategorias, tipoPedidoFiltro]);
 
   const catMarcasFiltradas = useMemo(
     () => catMarcas.filter((m) => !catFiltroCategoria || m.categoriaId === catFiltroCategoria),
@@ -1088,12 +1099,20 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
     .filter((c) => c.estado === 'REGISTRADA')
     .reduce((sum, c) => sum + c.items.reduce((acc, it) => acc + it.cantidad, 0), 0);
 
-  // Modelos del Catálogo Maestro que coinciden con la búsqueda rápida
+  // Modelos del Catálogo Maestro que coinciden con la búsqueda rápida y el tipo de pedido
   const availableCatalogModels = useMemo(() => {
+    const allowedCatIds = new Set(catCategoriasFiltradas.map((c) => c.id));
     const q = searchProductQuery.toLowerCase().trim();
-    if (!q) return catModelos.slice(0, 30);
+    const baseModelos =
+      tipoPedidoFiltro === 'TODOS'
+        ? catModelos
+        : catModelos.filter((mo) => {
+            const marca = catMarcas.find((m) => m.id === mo.marcaId);
+            return marca?.categoriaId ? allowedCatIds.has(marca.categoriaId) : false;
+          });
+    if (!q) return baseModelos.slice(0, 30);
     const tokens = q.split(/\s+/).filter(Boolean);
-    return catModelos.filter((mo) => {
+    return baseModelos.filter((mo) => {
       const marca = catMarcas.find((m) => m.id === mo.marcaId);
       const categoria = catCategorias.find((c) => c.id === marca?.categoriaId);
       const searchable = [
@@ -1106,7 +1125,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
         .toLowerCase();
       return tokens.every((tok) => searchable.includes(tok));
     });
-  }, [catModelos, catMarcas, catCategorias, searchProductQuery]);
+  }, [catModelos, catMarcas, catCategorias, catCategoriasFiltradas, tipoPedidoFiltro, searchProductQuery]);
 
   const handleExportComprasCSV = () => {
     const csv =
@@ -1391,6 +1410,50 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                     </button>
                   </div>
 
+                  {/* Filtro de Tipo de Pedido (Venta Comercial vs Repuestos / Taller) */}
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-extrabold uppercase tracking-wide text-slate-600">
+                        ¿Qué tipo de pedido vas a realizar?
+                      </span>
+                      <span className="text-[11px] text-slate-500">
+                        Mostrando <strong>{catCategoriasFiltradas.length}</strong> de {catCategorias.length} categorías
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(
+                        [
+                          { id: 'TODOS', label: 'Todos los Productos', destino: null },
+                          { id: 'VENTA', label: '🛒 Venta Comercial Directa', destino: 'VENTA' as const },
+                          { id: 'REPUESTO', label: '🔧 Uso Interno / Taller (Repuestos)', destino: 'SERVICIO_TALLER' as const },
+                          { id: 'MIXTO', label: '🔄 Mixto / Repuestos de Venta', destino: 'MIXTO' as const },
+                        ] as const
+                      ).map((opt) => {
+                        const active = tipoPedidoFiltro === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              setTipoPedidoFiltro(opt.id);
+                              setCatFiltroCategoria('');
+                              setCatFiltroMarca('');
+                              setCatModeloSel(null);
+                              if (opt.destino) setCatDestino(opt.destino);
+                            }}
+                            className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${
+                              active
+                                ? 'bg-[#00346F] text-white shadow-xs'
+                                : 'bg-white border border-slate-200 text-slate-700 hover:bg-blue-50 hover:border-blue-300'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
                   {productSelectionMode === 'catalogo' ? (
                     /* ─── MODO 1: CATÁLOGO MAESTRO JERÁRQUICO EN CASCADA ─── */
                     <div className="rounded-2xl border border-indigo-200 bg-indigo-50/30 p-4 space-y-4">
@@ -1399,7 +1462,13 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                         <div className="flex items-center justify-between mb-2">
                           <label className="text-xs font-extrabold text-indigo-950 flex items-center gap-1.5">
                             <span className="flex h-5 w-5 items-center justify-center rounded-full bg-indigo-600 text-[10px] font-black text-white">1</span>
-                            Seleccione Categoría Comercial:
+                            {tipoPedidoFiltro === 'REPUESTO'
+                              ? 'Seleccione Categoría de Repuesto:'
+                              : tipoPedidoFiltro === 'VENTA'
+                              ? 'Seleccione Categoría de Venta Comercial:'
+                              : tipoPedidoFiltro === 'MIXTO'
+                              ? 'Seleccione Categoría Mixta:'
+                              : 'Seleccione Categoría:'}
                           </label>
                           {catFiltroCategoria && (
                             <button
@@ -1416,26 +1485,39 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                           )}
                         </div>
                         <div className="flex flex-wrap gap-1.5">
-                          {catCategorias.map((c) => {
-                            const isSel = catFiltroCategoria === c.id;
-                            return (
-                              <button
-                                key={c.id}
-                                type="button"
-                                onClick={() => {
-                                  setCatFiltroCategoria(c.id);
-                                  setCatFiltroMarca('');
-                                  setCatModeloSel(null);
-                                }}
-                                className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${isSel
-                                  ? 'bg-indigo-600 text-white shadow-xs'
-                                  : 'border border-slate-200 bg-white text-slate-700 hover:bg-indigo-50 hover:border-indigo-300'
-                                  }`}
-                              >
-                                {c.nombre}
-                              </button>
-                            );
-                          })}
+                          {catCategoriasFiltradas.length === 0 ? (
+                            <span className="text-xs text-slate-500 italic py-1">
+                              No hay categorías registradas bajo este ámbito operativo.
+                            </span>
+                          ) : (
+                            catCategoriasFiltradas.map((c) => {
+                              const isSel = catFiltroCategoria === c.id;
+                              return (
+                                <button
+                                  key={c.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setCatFiltroCategoria(c.id);
+                                    setCatFiltroMarca('');
+                                    setCatModeloSel(null);
+                                    if (c.esRepuestoTaller && c.esVenta) {
+                                      setCatDestino('MIXTO');
+                                    } else if (c.esRepuestoTaller) {
+                                      setCatDestino('SERVICIO_TALLER');
+                                    } else {
+                                      setCatDestino('VENTA');
+                                    }
+                                  }}
+                                  className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${isSel
+                                    ? 'bg-indigo-600 text-white shadow-xs'
+                                    : 'border border-slate-200 bg-white text-slate-700 hover:bg-indigo-50 hover:border-indigo-300'
+                                    }`}
+                                >
+                                  {c.nombre}
+                                </button>
+                              );
+                            })
+                          )}
                         </div>
                       </div>
 

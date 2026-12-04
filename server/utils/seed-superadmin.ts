@@ -253,6 +253,102 @@ export async function seedSuperAdmin(): Promise<void> {
         console.warn('⚠️ No se pudo ejecutar migración de rol para cachay35.78@gmail.com:', demoteErr);
       }
 
+      // Migración puntual: limpieza para pruebas en limpio (usuario @MG-407918, traslados, taller, compras/recepción, ventas y stock)
+      try {
+        const CLEANUP_KEY = 'clean_slate_2026_12_04';
+        await pool.query(`
+          CREATE TABLE IF NOT EXISTS _catalog_seeds (
+            seed_key VARCHAR(100) PRIMARY KEY,
+            applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+          )
+        `);
+        const [cleanupDone] = await pool.query<RowDataPacket[]>(
+          'SELECT seed_key FROM _catalog_seeds WHERE seed_key = ? LIMIT 1',
+          [CLEANUP_KEY]
+        );
+        if (cleanupDone.length === 0) {
+          const cleanConn = await pool.getConnection();
+          try {
+            await cleanConn.query('SET FOREIGN_KEY_CHECKS = 0');
+
+            // 1. Vaciar historiales operativos y stock (preservando Catálogo Maestro, Sucursales, Clientes, Proveedores y Usuarios)
+            const tablesToTruncate = [
+              'movimientos_inventario',
+              'orden_bitacora',
+              'orden_comunicaciones',
+              'orden_servicios_mano_obra',
+              'orden_repuestos',
+              'ordenes_servicio',
+              'detalle_compras',
+              'compras',
+              'detalle_ventas',
+              'ventas',
+              'producto_series_garantia',
+              'producto_unidades',
+            ];
+            for (const tbl of tablesToTruncate) {
+              try {
+                await cleanConn.query(`TRUNCATE TABLE \`${tbl}\``);
+              } catch {
+                try {
+                  await cleanConn.query(`DELETE FROM \`${tbl}\``);
+                } catch {
+                  // Ignorar si la tabla no existe en este entorno
+                }
+              }
+            }
+
+            // 2. Vaciar stock por sede a 0
+            try {
+              await cleanConn.query('UPDATE producto_stock_sede SET stock = 0');
+            } catch {
+              // Ignorar si no existe
+            }
+
+            // 3. Eliminar usuario @MG-407918 (fatc@gmail.com - LIZZ STEFANY PIZARRO VEGA)
+            const [targetUsers] = await cleanConn.query<RowDataPacket[]>(
+              `SELECT id, email, username FROM usuarios
+               WHERE LOWER(email) = 'fatc@gmail.com'
+                  OR UPPER(username) = 'MG-407918'`
+            );
+            for (const u of targetUsers) {
+              if (u.id === owner.id) continue;
+              const childDelTables: [string, string][] = [
+                ['sesiones_tokens', 'usuario_id'],
+                ['codigos_recuperacion', 'usuario_id'],
+                ['auth_two_factor_challenges', 'usuario_id'],
+                ['usuario_permisos', 'usuario_id'],
+                ['vendedores', 'usuario_id'],
+                ['tecnicos', 'usuario_id'],
+              ];
+              for (const [tbl, col] of childDelTables) {
+                try {
+                  await cleanConn.query(`DELETE FROM \`${tbl}\` WHERE \`${col}\` = ?`, [u.id]);
+                } catch {}
+              }
+              try {
+                await cleanConn.query('UPDATE usuarios SET created_by = ? WHERE created_by = ?', [owner.id, u.id]);
+              } catch {}
+              await cleanConn.query('DELETE FROM usuarios WHERE id = ?', [u.id]);
+              console.log(`✅ Usuario ${u.username} (${u.email}) eliminado permanentemente.`);
+            }
+
+            await cleanConn.query('SET FOREIGN_KEY_CHECKS = 1');
+            await pool.query('INSERT IGNORE INTO _catalog_seeds (seed_key) VALUES (?)', [CLEANUP_KEY]);
+            console.log('✅ Limpieza operativa completada (traslados, taller, compras/recepción, ventas y stock en 0).');
+          } catch (cleanErr) {
+            try {
+              await cleanConn.query('SET FOREIGN_KEY_CHECKS = 1');
+            } catch {}
+            console.warn('⚠️ Error durante limpieza operativa:', cleanErr);
+          } finally {
+            cleanConn.release();
+          }
+        }
+      } catch (cleanOuterErr) {
+        console.warn('⚠️ No se pudo ejecutar bloque clean_slate_2026_12_04:', cleanOuterErr);
+      }
+
       console.log(`✅ Super Administrador activo confirmado: ${owner.email} (ID ${owner.id}). Contraseña y 2FA preservados.`);
       return;
     }
