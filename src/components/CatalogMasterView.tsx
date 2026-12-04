@@ -1744,7 +1744,7 @@ export const CatalogMasterView: React.FC<CatalogMasterViewProps> = ({
                   required
                   value={marcaForm.nombre}
                   onChange={(e) => setMarcaForm({ ...marcaForm, nombre: e.target.value.toUpperCase() })}
-                  placeholder="Ej: HP, LENOVO, EPSON, DELL"
+                  placeholder="Escribe la marca"
                   className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-lg font-bold text-slate-800 text-sm focus:outline-none focus:border-[#00346F]"
                 />
               </div>
@@ -1782,7 +1782,7 @@ export const CatalogMasterView: React.FC<CatalogMasterViewProps> = ({
                   rows={3}
                   value={marcaForm.descripcion}
                   onChange={(e) => setMarcaForm({ ...marcaForm, descripcion: e.target.value })}
-                  placeholder="Ej: Fabricante de laptops y periféricos"
+                  placeholder=""
                   className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-[#00346F]"
                 />
               </div>
