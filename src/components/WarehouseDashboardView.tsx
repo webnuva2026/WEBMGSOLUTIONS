@@ -104,24 +104,24 @@ export const WarehouseDashboardView: React.FC<WarehouseDashboardViewProps> = ({
     isAdminRole || (!userBranchId && !userBranchNorm)
       ? compras
       : compras.filter((c) => {
-          if (userBranchId && c.sucursalId) {
-            return Number(c.sucursalId) === Number(userBranchId);
-          }
-          return userBranchNorm ? normalizeBranchName(c.sucursalDestino) === userBranchNorm : true;
-        });
+        if (userBranchId && c.sucursalId) {
+          return Number(c.sucursalId) === Number(userBranchId);
+        }
+        return userBranchNorm ? normalizeBranchName(c.sucursalDestino) === userBranchNorm : true;
+      });
 
   const scopedMovimientos =
     isAdminRole || (!userBranchId && !userBranchNorm)
       ? movimientos
       : movimientos.filter(
-          (m) =>
-            (userBranchId &&
-              (Number(m.sedeOrigenId) === Number(userBranchId) ||
-                Number(m.sedeDestinoId) === Number(userBranchId))) ||
-            (userBranchNorm &&
-              (normalizeBranchName(m.sedeOrigen) === userBranchNorm ||
-                normalizeBranchName(m.sedeDestino) === userBranchNorm))
-        );
+        (m) =>
+          (userBranchId &&
+            (Number(m.sedeOrigenId) === Number(userBranchId) ||
+              Number(m.sedeDestinoId) === Number(userBranchId))) ||
+          (userBranchNorm &&
+            (normalizeBranchName(m.sedeOrigen) === userBranchNorm ||
+              normalizeBranchName(m.sedeDestino) === userBranchNorm))
+      );
 
   const pedidosEnTransito = scopedCompras.filter(
     (c) => c.estado === 'SOLICITADO' || c.estado === 'APROBADO'

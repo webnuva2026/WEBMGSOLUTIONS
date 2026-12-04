@@ -394,7 +394,7 @@ export async function updateUser(req: AuthenticatedRequest, res: Response): Prom
     }
 
     const currentUserData = existingRows[0];
-    const isRootSuperadmin = currentUserData.username === 'superadmin' || currentUserData.email === 'superadmin@mgsolutions.pe' || currentUserData.rol_codigo === 'SUPERADMIN';
+    const isRootSuperadmin = currentUserData.rol_codigo === 'SUPERADMIN' || String(currentUserData.email || '').toLowerCase() === 'mgsolutionsg@gmail.com';
     const isCallerSuperAdmin = String(req.user?.rol || '').toUpperCase() === 'SUPERADMIN';
     if (isRootSuperadmin && !isCallerSuperAdmin) {
       res.status(403).json({
@@ -684,7 +684,7 @@ export async function deleteUser(req: AuthenticatedRequest, res: Response): Prom
     }
 
     const targetUser = existingRows[0];
-    if (targetUser.username === 'superadmin' || targetUser.email === 'superadmin@mgsolutions.pe') {
+    if (targetUser.username === 'superadmin' || String(targetUser.email || '').toLowerCase() === 'mgsolutionsg@gmail.com') {
       res.status(403).json({ success: false, message: 'La cuenta Super Administrador no puede ser eliminada.' });
       return;
     }

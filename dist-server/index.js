@@ -1321,6 +1321,7 @@ var pool = mysql.createPool({
   connectionLimit: 10,
   queueLimit: 0,
   charset: "utf8mb4",
+  timezone: process.env.DB_TIMEZONE || (process.env.NODE_ENV === "production" ? "Z" : "local"),
   ssl: process.env.DB_SSL === "true" || process.env.NODE_ENV === "production" ? { minVersion: "TLSv1.2", rejectUnauthorized: false } : void 0
 });
 async function testDbConnection() {
@@ -1359,8 +1360,217 @@ function verifyToken(token) {
 }
 
 // server/controllers/auth.controller.ts
+init_mailer();
+
+// server/utils/totp.ts
+import crypto2 from "crypto";
+var BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+function base32Encode(buffer) {
+  let bits = 0;
+  let value = 0;
+  let output = "";
+  for (let i = 0; i < buffer.length; i++) {
+    value = value << 8 | buffer[i];
+    bits += 8;
+    while (bits >= 5) {
+      output += BASE32_ALPHABET[value >>> bits - 5 & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) {
+    output += BASE32_ALPHABET[value << 5 - bits & 31];
+  }
+  return output;
+}
+function base32Decode(input) {
+  const cleaned = input.toUpperCase().replace(/[^A-Z2-7]/g, "");
+  let bits = 0;
+  let value = 0;
+  const bytes = [];
+  for (let i = 0; i < cleaned.length; i++) {
+    const idx = BASE32_ALPHABET.indexOf(cleaned[i]);
+    if (idx === -1) continue;
+    value = value << 5 | idx;
+    bits += 5;
+    if (bits >= 8) {
+      bytes.push(value >>> bits - 8 & 255);
+      bits -= 8;
+    }
+  }
+  return Buffer.from(bytes);
+}
+function generateTotpSecret() {
+  return base32Encode(crypto2.randomBytes(20));
+}
+function buildTotpUri(secret, accountEmail, issuer = "MG Solutions ERP") {
+  const label = `${encodeURIComponent(issuer)}:${encodeURIComponent(accountEmail)}`;
+  return `otpauth://totp/${label}?secret=${encodeURIComponent(secret)}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;
+}
+function computeTotpCode(secretBase32, counter) {
+  const key = base32Decode(secretBase32);
+  const counterBuf = Buffer.alloc(8);
+  counterBuf.writeUInt32BE(Math.floor(counter / 4294967296), 0);
+  counterBuf.writeUInt32BE(counter >>> 0, 4);
+  const hmac = crypto2.createHmac("sha1", key).update(counterBuf).digest();
+  const offset = hmac[hmac.length - 1] & 15;
+  const binary = (hmac[offset] & 127) << 24 | (hmac[offset + 1] & 255) << 16 | (hmac[offset + 2] & 255) << 8 | hmac[offset + 3] & 255;
+  return String(binary % 1e6).padStart(6, "0");
+}
+function verifyTotpCode(secretBase32, rawCode, windowSteps = 1) {
+  const cleanCode = String(rawCode || "").replace(/\s+/g, "");
+  if (!/^\d{6}$/.test(cleanCode)) return false;
+  const currentStep = Math.floor(Date.now() / 1e3 / 30);
+  const targetBuf = Buffer.from(cleanCode, "utf8");
+  for (let delta = -windowSteps; delta <= windowSteps; delta++) {
+    const candidate = computeTotpCode(secretBase32, currentStep + delta);
+    const candBuf = Buffer.from(candidate, "utf8");
+    if (candBuf.length === targetBuf.length && crypto2.timingSafeEqual(candBuf, targetBuf)) {
+      return true;
+    }
+  }
+  return false;
+}
+function generateEmailOtpCode() {
+  return String(crypto2.randomInt(1e5, 1e6));
+}
+function generateChallengeToken() {
+  return crypto2.randomBytes(32).toString("hex");
+}
+function hashOtpCode(code) {
+  return crypto2.createHash("sha256").update(String(code).trim()).digest("hex");
+}
+
+// server/controllers/auth.controller.ts
 var MAX_LOGIN_ATTEMPTS = 5;
 var LOCKOUT_DURATION_MINUTES = 15;
+var MAX_2FA_ATTEMPTS = 5;
+var TWO_FACTOR_TTL_MINUTES = 5;
+var twoFactorSchemaReady = false;
+async function ensureTwoFactorSchema() {
+  if (twoFactorSchemaReady) return;
+  try {
+    const cols = [
+      { name: "two_factor_method", ddl: "ADD COLUMN two_factor_method VARCHAR(20) NOT NULL DEFAULT 'EMAIL'" },
+      { name: "two_factor_secret", ddl: "ADD COLUMN two_factor_secret VARCHAR(255) NULL" }
+    ];
+    for (const col of cols) {
+      const [exists] = await pool.query(
+        `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'usuarios' AND COLUMN_NAME = ?`,
+        [col.name]
+      );
+      if (exists.length === 0) {
+        await pool.query(`ALTER TABLE usuarios ${col.ddl}`);
+      }
+    }
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS auth_two_factor_challenges (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        challenge_token VARCHAR(128) NOT NULL UNIQUE,
+        usuario_id INT NOT NULL,
+        method VARCHAR(20) NOT NULL DEFAULT 'EMAIL',
+        code_hash VARCHAR(128) NULL,
+        intentos INT NOT NULL DEFAULT 0,
+        usado TINYINT(1) NOT NULL DEFAULT 0,
+        expira_en DATETIME NOT NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_2fa_user (usuario_id),
+        INDEX idx_2fa_expira (expira_en)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+    twoFactorSchemaReady = true;
+  } catch (err) {
+    console.warn("ensureTwoFactorSchema warning:", err);
+  }
+}
+ensureTwoFactorSchema();
+async function sendTwoFactorEmailCode(toEmail, nombreCompleto, codigo) {
+  const fromEmail = process.env.EMAIL_FROM || "MG Solutions <mgsolutionsg@gmail.com>";
+  const html = `
+    <div style="font-family: Arial, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 14px; background-color: #ffffff;">
+      <div style="text-align: center; margin-bottom: 18px;">
+        <h2 style="color: #00346F; margin: 0;">MG SOLUTIONS GROUP S.A.C.</h2>
+        <p style="color: #64748b; font-size: 12px; margin: 4px 0 0 0;">Verificaci\xF3n de Doble Factor (2FA)</p>
+      </div>
+      <p style="font-size: 14px; color: #334155;">Hola <strong>${nombreCompleto}</strong>,</p>
+      <p style="font-size: 13px; color: #475569; line-height: 1.5;">
+        Usa el siguiente c\xF3digo de verificaci\xF3n de 6 d\xEDgitos para completar tu inicio de sesi\xF3n en el sistema ERP:
+      </p>
+      <div style="text-align: center; margin: 22px 0;">
+        <span style="display: inline-block; font-family: 'Courier New', monospace; font-size: 32px; font-weight: 900; letter-spacing: 8px; color: #00346F; background: #EFF4FF; border: 2px solid #BFDBFE; border-radius: 12px; padding: 14px 26px;">
+          ${codigo}
+        </span>
+      </div>
+      <p style="font-size: 12px; color: #64748b; text-align: center;">
+        Este c\xF3digo expira en <strong>${TWO_FACTOR_TTL_MINUTES} minutos</strong> y es de un solo uso.<br/>
+        Si no solicitaste este acceso, ignora este mensaje y cambia tu contrase\xF1a.
+      </p>
+    </div>
+  `;
+  try {
+    const result = await Promise.race([
+      dispatchEmail({
+        from: fromEmail,
+        to: toEmail,
+        subject: `\u{1F510} C\xF3digo de verificaci\xF3n 2FA: ${codigo} - MG Solutions ERP`,
+        html
+      }),
+      new Promise(
+        (resolve) => setTimeout(() => resolve({ sent: false, simulated: true }), 6e3)
+      )
+    ]);
+    return { sent: Boolean(result?.sent), simulated: Boolean(result?.simulated) };
+  } catch (err) {
+    console.warn("Error enviando correo 2FA:", err);
+    return { sent: false, simulated: true };
+  }
+}
+async function issueAuthenticatedSession(user, req) {
+  await pool.query(
+    "UPDATE usuarios SET intentos_fallidos = 0, bloqueado_hasta = NULL, ultimo_acceso = NOW() WHERE id = ?",
+    [user.id]
+  );
+  let modulosPermitidos = [];
+  if (user.modulos_predeterminados) {
+    modulosPermitidos = typeof user.modulos_predeterminados === "string" ? JSON.parse(user.modulos_predeterminados) : user.modulos_predeterminados;
+  }
+  const tokenPayload = {
+    userId: user.id,
+    username: user.username,
+    nombreCompleto: user.nombre_completo,
+    rol: user.rol_codigo,
+    sucursalId: user.sucursal_id
+  };
+  const token = generateToken(tokenPayload);
+  const ip = req.ip || req.socket.remoteAddress || "127.0.0.1";
+  const userAgent = req.headers["user-agent"] || "";
+  const expiraEn = new Date(Date.now() + 2 * 60 * 60 * 1e3);
+  await pool.query(
+    `INSERT INTO sesiones_tokens (usuario_id, token_hash, ip_origen, user_agent, expira_en)
+     VALUES (?, ?, ?, ?, ?)`,
+    [user.id, token.slice(-32), ip, userAgent.slice(0, 255), expiraEn]
+  );
+  const telefonoDescifrado = user.telefono_cifrado ? decryptSensitiveData(user.telefono_cifrado) : null;
+  return {
+    token,
+    user: {
+      id: user.id,
+      username: user.username,
+      nombreCompleto: user.nombre_completo,
+      email: user.email,
+      telefono: telefonoDescifrado,
+      telefonoEnmascarado: telefonoDescifrado ? maskPhone(telefonoDescifrado) : null,
+      rol: user.rol_codigo,
+      rolNombre: user.rol_nombre,
+      avatar: user.avatar_url,
+      sucursalId: user.sucursal_id,
+      sucursalNombre: user.sucursal_nombre,
+      modulosPermitidos,
+      requiereCambioPassword: Boolean(user.requiere_cambio_password),
+      twoFactorMethod: user.two_factor_method === "TOTP" && user.two_factor_secret ? "TOTP" : "EMAIL"
+    }
+  };
+}
 async function login(req, res) {
   try {
     const rawEmail = req.body.email || req.body.username;
@@ -1381,12 +1591,14 @@ async function login(req, res) {
       });
       return;
     }
+    await ensureTwoFactorSchema();
     const [users] = await pool.query(
       `SELECT u.id, u.username, u.password_hash, u.nombre_completo, u.email,
               u.telefono_cifrado, COALESCE(td.codigo, 'DNI') AS tipo_documento, u.numero_documento_cifrado,
               e.nombre AS estado, u.avatar_url, u.sucursal_id,
               u.requiere_cambio_password, u.intentos_fallidos, u.bloqueado_hasta,
               u.fecha_vigencia, u.solicitud_renovacion, u.fecha_solicitud_renovacion,
+              COALESCE(u.two_factor_method, 'EMAIL') AS two_factor_method, u.two_factor_secret,
               r.codigo AS rol_codigo, r.nombre AS rol_nombre, r.modulos_predeterminados,
               s.nombre AS sucursal_nombre
        FROM usuarios u
@@ -1479,49 +1691,45 @@ async function login(req, res) {
       return;
     }
     await pool.query(
-      "UPDATE usuarios SET intentos_fallidos = 0, bloqueado_hasta = NULL, ultimo_acceso = NOW() WHERE id = ?",
+      "UPDATE usuarios SET intentos_fallidos = 0, bloqueado_hasta = NULL WHERE id = ?",
       [user.id]
     );
-    let modulosPermitidos = [];
-    if (user.modulos_predeterminados) {
-      modulosPermitidos = typeof user.modulos_predeterminados === "string" ? JSON.parse(user.modulos_predeterminados) : user.modulos_predeterminados;
-    }
-    const tokenPayload = {
-      userId: user.id,
-      username: user.username,
-      nombreCompleto: user.nombre_completo,
-      rol: user.rol_codigo,
-      sucursalId: user.sucursal_id
-    };
-    const token = generateToken(tokenPayload);
-    const ip = req.ip || req.socket.remoteAddress || "127.0.0.1";
-    const userAgent = req.headers["user-agent"] || "";
-    const expiraEn = new Date(Date.now() + 2 * 60 * 60 * 1e3);
+    const activeMethod = user.two_factor_method === "TOTP" && user.two_factor_secret ? "TOTP" : "EMAIL";
+    const challengeToken = generateChallengeToken();
     await pool.query(
-      `INSERT INTO sesiones_tokens (usuario_id, token_hash, ip_origen, user_agent, expira_en)
-       VALUES (?, ?, ?, ?, ?)`,
-      [user.id, token.slice(-32), ip, userAgent.slice(0, 255), expiraEn]
+      "UPDATE auth_two_factor_challenges SET usado = 1 WHERE usuario_id = ? AND usado = 0",
+      [user.id]
     );
-    const telefonoDescifrado = user.telefono_cifrado ? decryptSensitiveData(user.telefono_cifrado) : null;
+    let codeHash = null;
+    let emailSimulated = false;
+    if (activeMethod === "EMAIL") {
+      const otpCode = generateEmailOtpCode();
+      codeHash = hashOtpCode(otpCode);
+      await pool.query(
+        `INSERT INTO auth_two_factor_challenges (challenge_token, usuario_id, method, code_hash, intentos, usado, expira_en)
+         VALUES (?, ?, 'EMAIL', ?, 0, 0, DATE_ADD(NOW(), INTERVAL ? MINUTE))`,
+        [challengeToken, user.id, codeHash, TWO_FACTOR_TTL_MINUTES]
+      );
+      const mailRes = await sendTwoFactorEmailCode(user.email, user.nombre_completo, otpCode);
+      emailSimulated = Boolean(mailRes.simulated);
+      if (process.env.NODE_ENV === "development" || emailSimulated) {
+        console.log(`[2FA-EMAIL-OTP] Usuario: ${user.email} | C\xF3digo: ${otpCode}`);
+      }
+    } else {
+      await pool.query(
+        `INSERT INTO auth_two_factor_challenges (challenge_token, usuario_id, method, code_hash, intentos, usado, expira_en)
+         VALUES (?, ?, 'TOTP', NULL, 0, 0, DATE_ADD(NOW(), INTERVAL ? MINUTE))`,
+        [challengeToken, user.id, TWO_FACTOR_TTL_MINUTES]
+      );
+    }
     res.json({
       success: true,
-      message: `Bienvenido, ${user.nombre_completo}`,
-      token,
-      user: {
-        id: user.id,
-        username: user.username,
-        nombreCompleto: user.nombre_completo,
-        email: user.email,
-        telefono: telefonoDescifrado,
-        telefonoEnmascarado: telefonoDescifrado ? maskPhone(telefonoDescifrado) : null,
-        rol: user.rol_codigo,
-        rolNombre: user.rol_nombre,
-        avatar: user.avatar_url,
-        sucursalId: user.sucursal_id,
-        sucursalNombre: user.sucursal_nombre,
-        modulosPermitidos,
-        requiereCambioPassword: Boolean(user.requiere_cambio_password)
-      }
+      requires2FA: true,
+      method: activeMethod,
+      challengeToken,
+      maskedEmail: maskEmail2(user.email),
+      emailSimulated,
+      message: activeMethod === "TOTP" ? "Ingresa el c\xF3digo de 6 d\xEDgitos de tu App Autenticadora (Google / Microsoft Authenticator)." : `Hemos enviado un c\xF3digo de verificaci\xF3n de 6 d\xEDgitos a ${maskEmail2(user.email)}.`
     });
   } catch (error) {
     console.error("Error en controlador login:", error);
@@ -1537,10 +1745,12 @@ async function getProfile(req, res) {
       res.status(401).json({ success: false, message: "No autenticado." });
       return;
     }
+    await ensureTwoFactorSchema();
     const [users] = await pool.query(
       `SELECT u.id, u.username, u.nombre_completo, u.email,
               u.telefono_cifrado, COALESCE(td.codigo, 'DNI') AS tipo_documento, u.numero_documento_cifrado,
               e.nombre AS estado, u.avatar_url, u.sucursal_id, u.requiere_cambio_password,
+              COALESCE(u.two_factor_method, 'EMAIL') AS two_factor_method, u.two_factor_secret,
               r.codigo AS rol_codigo, r.nombre AS rol_nombre, r.modulos_predeterminados,
               s.nombre AS sucursal_nombre
        FROM usuarios u
@@ -1576,7 +1786,8 @@ async function getProfile(req, res) {
         sucursalId: user.sucursal_id,
         sucursalNombre: user.sucursal_nombre,
         modulosPermitidos,
-        requiereCambioPassword: Boolean(user.requiere_cambio_password)
+        requiereCambioPassword: Boolean(user.requiere_cambio_password),
+        twoFactorMethod: user.two_factor_method === "TOTP" && user.two_factor_secret ? "TOTP" : "EMAIL"
       }
     });
   } catch (error) {
@@ -1914,6 +2125,273 @@ async function solicitarRenovacionVigencia(req, res) {
     });
   }
 }
+async function verificarTwoFactor(req, res) {
+  try {
+    await ensureTwoFactorSchema();
+    const { challengeToken, codigo } = req.body || {};
+    const cleanToken = String(challengeToken || "").trim();
+    const cleanCode = String(codigo || "").replace(/\s+/g, "");
+    if (!cleanToken || !/^\d{6}$/.test(cleanCode)) {
+      res.status(400).json({
+        success: false,
+        message: "Ingresa el c\xF3digo num\xE9rico de 6 d\xEDgitos."
+      });
+      return;
+    }
+    const [chRows] = await pool.query(
+      `SELECT id, usuario_id, method, code_hash, intentos, usado, expira_en,
+              (expira_en < NOW()) AS expirado
+       FROM auth_two_factor_challenges
+       WHERE challenge_token = ?
+       LIMIT 1`,
+      [cleanToken]
+    );
+    if (chRows.length === 0) {
+      res.status(401).json({
+        success: false,
+        message: "Sesi\xF3n de verificaci\xF3n inv\xE1lida. Vuelve a iniciar sesi\xF3n."
+      });
+      return;
+    }
+    const ch = chRows[0];
+    if (ch.usado) {
+      res.status(401).json({
+        success: false,
+        message: "Este c\xF3digo ya fue utilizado. Vuelve a iniciar sesi\xF3n."
+      });
+      return;
+    }
+    if (ch.expirado) {
+      res.status(401).json({
+        success: false,
+        message: "El c\xF3digo de verificaci\xF3n expir\xF3. Solicita uno nuevo o inicia sesi\xF3n nuevamente."
+      });
+      return;
+    }
+    if (Number(ch.intentos) >= MAX_2FA_ATTEMPTS) {
+      res.status(429).json({
+        success: false,
+        message: "Superaste el l\xEDmite de intentos para este c\xF3digo. Vuelve a iniciar sesi\xF3n."
+      });
+      return;
+    }
+    const [users] = await pool.query(
+      `SELECT u.id, u.username, u.nombre_completo, u.email,
+              u.telefono_cifrado, e.nombre AS estado, u.avatar_url, u.sucursal_id,
+              u.requiere_cambio_password, COALESCE(u.two_factor_method, 'EMAIL') AS two_factor_method,
+              u.two_factor_secret,
+              r.codigo AS rol_codigo, r.nombre AS rol_nombre, r.modulos_predeterminados,
+              s.nombre AS sucursal_nombre
+       FROM usuarios u
+       JOIN roles r ON u.rol_id = r.id
+       JOIN estados e ON u.estado_id = e.id
+       LEFT JOIN sucursales s ON u.sucursal_id = s.id
+       WHERE u.id = ?
+       LIMIT 1`,
+      [ch.usuario_id]
+    );
+    if (users.length === 0 || users[0].estado !== "ACTIVO") {
+      res.status(403).json({ success: false, message: "Usuario inactivo o no encontrado." });
+      return;
+    }
+    const user = users[0];
+    let isValid = false;
+    if (ch.method === "TOTP" && user.two_factor_secret) {
+      const secret = decryptSensitiveData(user.two_factor_secret);
+      if (secret) {
+        isValid = verifyTotpCode(secret, cleanCode, 1);
+      }
+    } else if (ch.code_hash) {
+      isValid = hashOtpCode(cleanCode) === ch.code_hash;
+    }
+    if (!isValid) {
+      const nextAttempts = Number(ch.intentos) + 1;
+      await pool.query(
+        "UPDATE auth_two_factor_challenges SET intentos = ? WHERE id = ?",
+        [nextAttempts, ch.id]
+      );
+      const restantes = Math.max(0, MAX_2FA_ATTEMPTS - nextAttempts);
+      res.status(401).json({
+        success: false,
+        message: restantes > 0 ? `C\xF3digo incorrecto. Te quedan ${restantes} intento(s).` : "Superaste el l\xEDmite de intentos. Vuelve a iniciar sesi\xF3n."
+      });
+      return;
+    }
+    await pool.query("UPDATE auth_two_factor_challenges SET usado = 1 WHERE id = ?", [ch.id]);
+    const session = await issueAuthenticatedSession(user, req);
+    res.json({
+      success: true,
+      message: `Bienvenido, ${user.nombre_completo}`,
+      token: session.token,
+      user: session.user
+    });
+  } catch (error) {
+    console.error("Error en verificarTwoFactor:", error);
+    res.status(500).json({ success: false, message: "Error verificando c\xF3digo de doble factor." });
+  }
+}
+async function reenviarTwoFactorEmail(req, res) {
+  try {
+    await ensureTwoFactorSchema();
+    const { challengeToken } = req.body || {};
+    const cleanToken = String(challengeToken || "").trim();
+    if (!cleanToken) {
+      res.status(400).json({ success: false, message: "Token de verificaci\xF3n requerido." });
+      return;
+    }
+    const [chRows] = await pool.query(
+      `SELECT c.id, c.usuario_id, c.usado, u.email, u.nombre_completo
+       FROM auth_two_factor_challenges c
+       JOIN usuarios u ON c.usuario_id = u.id
+       WHERE c.challenge_token = ?
+       LIMIT 1`,
+      [cleanToken]
+    );
+    if (chRows.length === 0 || chRows[0].usado) {
+      res.status(401).json({
+        success: false,
+        message: "La sesi\xF3n de verificaci\xF3n ya no es v\xE1lida. Vuelve a iniciar sesi\xF3n."
+      });
+      return;
+    }
+    const ch = chRows[0];
+    const otpCode = generateEmailOtpCode();
+    const codeHash = hashOtpCode(otpCode);
+    await pool.query(
+      `UPDATE auth_two_factor_challenges
+       SET method = 'EMAIL', code_hash = ?, intentos = 0, expira_en = DATE_ADD(NOW(), INTERVAL ? MINUTE)
+       WHERE id = ?`,
+      [codeHash, TWO_FACTOR_TTL_MINUTES, ch.id]
+    );
+    const mailRes = await sendTwoFactorEmailCode(ch.email, ch.nombre_completo, otpCode);
+    if (process.env.NODE_ENV === "development" || mailRes.simulated) {
+      console.log(`[2FA-EMAIL-RESEND] Usuario: ${ch.email} | C\xF3digo: ${otpCode}`);
+    }
+    res.json({
+      success: true,
+      method: "EMAIL",
+      maskedEmail: maskEmail2(ch.email),
+      message: `Nuevo c\xF3digo de verificaci\xF3n enviado a ${maskEmail2(ch.email)}.`
+    });
+  } catch (error) {
+    console.error("Error en reenviarTwoFactorEmail:", error);
+    res.status(500).json({ success: false, message: "Error al reenviar el c\xF3digo de verificaci\xF3n." });
+  }
+}
+async function getTwoFactorStatus(req, res) {
+  try {
+    await ensureTwoFactorSchema();
+    if (!req.user) {
+      res.status(401).json({ success: false, message: "No autenticado." });
+      return;
+    }
+    const [rows] = await pool.query(
+      "SELECT COALESCE(two_factor_method, 'EMAIL') AS two_factor_method, two_factor_secret, email FROM usuarios WHERE id = ? LIMIT 1",
+      [req.user.userId]
+    );
+    if (rows.length === 0) {
+      res.status(404).json({ success: false, message: "Usuario no encontrado." });
+      return;
+    }
+    const hasTotp = Boolean(rows[0].two_factor_method === "TOTP" && rows[0].two_factor_secret);
+    res.json({
+      success: true,
+      twoFactorMethod: hasTotp ? "TOTP" : "EMAIL",
+      hasTotpConfigured: hasTotp,
+      maskedEmail: maskEmail2(rows[0].email)
+    });
+  } catch (error) {
+    console.error("Error en getTwoFactorStatus:", error);
+    res.status(500).json({ success: false, message: "Error consultando estado 2FA." });
+  }
+}
+async function iniciarConfiguracionTotp(req, res) {
+  try {
+    await ensureTwoFactorSchema();
+    if (!req.user) {
+      res.status(401).json({ success: false, message: "No autenticado." });
+      return;
+    }
+    const [rows] = await pool.query(
+      "SELECT email FROM usuarios WHERE id = ? LIMIT 1",
+      [req.user.userId]
+    );
+    if (rows.length === 0) {
+      res.status(404).json({ success: false, message: "Usuario no encontrado." });
+      return;
+    }
+    const secret = generateTotpSecret();
+    const otpauthUri = buildTotpUri(secret, rows[0].email, "MG Solutions ERP");
+    res.json({
+      success: true,
+      secret,
+      otpauthUri
+    });
+  } catch (error) {
+    console.error("Error en iniciarConfiguracionTotp:", error);
+    res.status(500).json({ success: false, message: "Error generando clave de App Autenticadora." });
+  }
+}
+async function confirmarConfiguracionTotp(req, res) {
+  try {
+    await ensureTwoFactorSchema();
+    if (!req.user) {
+      res.status(401).json({ success: false, message: "No autenticado." });
+      return;
+    }
+    const { secret, codigo } = req.body || {};
+    const cleanSecret = String(secret || "").trim().toUpperCase();
+    const cleanCode = String(codigo || "").replace(/\s+/g, "");
+    if (!cleanSecret || !/^\d{6}$/.test(cleanCode)) {
+      res.status(400).json({
+        success: false,
+        message: "Proporciona la clave secreta y el c\xF3digo de 6 d\xEDgitos generado por tu app."
+      });
+      return;
+    }
+    if (!verifyTotpCode(cleanSecret, cleanCode, 1)) {
+      res.status(400).json({
+        success: false,
+        message: "El c\xF3digo de 6 d\xEDgitos no coincide. Verifica la hora de tu celular e int\xE9ntalo nuevamente."
+      });
+      return;
+    }
+    const encryptedSecret = encryptSensitiveData(cleanSecret);
+    await pool.query(
+      "UPDATE usuarios SET two_factor_method = 'TOTP', two_factor_secret = ? WHERE id = ?",
+      [encryptedSecret, req.user.userId]
+    );
+    res.json({
+      success: true,
+      twoFactorMethod: "TOTP",
+      message: "App Autenticadora vinculada correctamente. En tu pr\xF3ximo inicio de sesi\xF3n se pedir\xE1 el c\xF3digo de tu app."
+    });
+  } catch (error) {
+    console.error("Error en confirmarConfiguracionTotp:", error);
+    res.status(500).json({ success: false, message: "Error confirmando App Autenticadora." });
+  }
+}
+async function cambiarTwoFactorAEmail(req, res) {
+  try {
+    await ensureTwoFactorSchema();
+    if (!req.user) {
+      res.status(401).json({ success: false, message: "No autenticado." });
+      return;
+    }
+    await pool.query(
+      "UPDATE usuarios SET two_factor_method = 'EMAIL', two_factor_secret = NULL WHERE id = ?",
+      [req.user.userId]
+    );
+    res.json({
+      success: true,
+      twoFactorMethod: "EMAIL",
+      message: "Tu doble factor ahora usar\xE1 c\xF3digos OTP enviados a tu correo electr\xF3nico."
+    });
+  } catch (error) {
+    console.error("Error en cambiarTwoFactorAEmail:", error);
+    res.status(500).json({ success: false, message: "Error cambiando m\xE9todo 2FA a correo." });
+  }
+}
 
 // server/middlewares/auth.ts
 async function authenticateToken(req, res, next) {
@@ -2009,7 +2487,8 @@ function requirePermission(moduloCodigo, ...rolesFallback) {
       res.status(401).json({ success: false, message: "No autenticado." });
       return;
     }
-    if (req.user.rol === "SUPERADMIN" || req.user.rol === "ADMIN") {
+    const rolUpper = String(req.user.rol || "").toUpperCase();
+    if (rolUpper === "SUPERADMIN" || rolUpper === "ADMIN" || rolUpper === "ADMINISTRADOR") {
       next();
       return;
     }
@@ -2085,6 +2564,8 @@ var loginRateLimiter = rateLimit({
 // server/routes/auth.routes.ts
 var router = Router();
 router.post("/login", loginRateLimiter, login);
+router.post("/2fa/verificar", loginRateLimiter, verificarTwoFactor);
+router.post("/2fa/reenviar", loginRateLimiter, reenviarTwoFactorEmail);
 router.post("/solicitar-renovacion", loginRateLimiter, solicitarRenovacionVigencia);
 router.post("/recuperar-password/solicitar", loginRateLimiter, solicitarRecuperacionPassword);
 router.post("/recuperar-password/verificar-codigo", loginRateLimiter, verificarCodigoRecuperacion);
@@ -2092,6 +2573,10 @@ router.post("/recuperar-password/restablecer", loginRateLimiter, restablecerPass
 router.get("/me", authenticateToken, getProfile);
 router.post("/logout", authenticateToken, logout);
 router.patch("/cambiar-password", authenticateToken, changePassword);
+router.get("/2fa/estado", authenticateToken, getTwoFactorStatus);
+router.post("/2fa/totp/iniciar", authenticateToken, iniciarConfiguracionTotp);
+router.post("/2fa/totp/confirmar", authenticateToken, confirmarConfiguracionTotp);
+router.post("/2fa/usar-email", authenticateToken, cambiarTwoFactorAEmail);
 var auth_routes_default = router;
 
 // server/routes/user.routes.ts
@@ -2149,6 +2634,14 @@ function formatearUsuarioResponse(u) {
 }
 async function getUsers(req, res) {
   try {
+    const isSuperAdmin = String(req.user?.rol || "").toUpperCase() === "SUPERADMIN";
+    const userBranchId = req.user?.sucursalId ? Number(req.user.sucursalId) : null;
+    let whereClause = "";
+    const params = [];
+    if (!isSuperAdmin && userBranchId) {
+      whereClause = "WHERE u.sucursal_id = ? AND r.codigo != 'SUPERADMIN'";
+      params.push(userBranchId);
+    }
     const [rows] = await pool.query(
       `SELECT u.id, u.username, u.nombre_completo, u.email,
               u.telefono_cifrado, COALESCE(td.codigo, 'DNI') AS tipo_documento, u.numero_documento_cifrado,
@@ -2162,7 +2655,9 @@ async function getUsers(req, res) {
        JOIN estados e ON u.estado_id = e.id
        LEFT JOIN tipos_documento td ON u.tipo_documento_id = td.id
        LEFT JOIN sucursales s ON u.sucursal_id = s.id
-       ORDER BY u.id ASC`
+       ${whereClause}
+       ORDER BY u.id ASC`,
+      params
     );
     const usuarios = rows.map((u) => formatearUsuarioResponse(u));
     res.json({ success: true, usuarios });
@@ -2292,6 +2787,8 @@ async function createUser(req, res) {
         return;
       }
     }
+    const isCallerSuperAdmin = String(req.user?.rol || "").toUpperCase() === "SUPERADMIN";
+    const effectiveSucursalId = !isCallerSuperAdmin && req.user?.sucursalId ? Number(req.user.sucursalId) : sucursalId || null;
     const [result] = await pool.query(
       `INSERT INTO usuarios (
         username, password_hash, nombre_completo, email,
@@ -2308,7 +2805,7 @@ async function createUser(req, res) {
         tipoDocId,
         documentoCifrado,
         rol.id,
-        sucursalId || null,
+        effectiveSucursalId,
         cleanFechaVigencia,
         adminId
       ]
@@ -2364,7 +2861,7 @@ async function updateUser(req, res) {
       fechaVigencia
     } = req.body;
     const [existingRows] = await pool.query(
-      `SELECT u.id, u.email, u.nombre_completo, u.username, r.codigo AS rol_codigo 
+      `SELECT u.id, u.email, u.nombre_completo, u.username, u.sucursal_id, r.codigo AS rol_codigo 
        FROM usuarios u
        JOIN roles r ON u.rol_id = r.id
        WHERE u.id = ? LIMIT 1`,
@@ -2376,6 +2873,21 @@ async function updateUser(req, res) {
     }
     const currentUserData = existingRows[0];
     const isRootSuperadmin = currentUserData.username === "superadmin" || currentUserData.email === "superadmin@mgsolutions.pe" || currentUserData.rol_codigo === "SUPERADMIN";
+    const isCallerSuperAdmin = String(req.user?.rol || "").toUpperCase() === "SUPERADMIN";
+    if (isRootSuperadmin && !isCallerSuperAdmin) {
+      res.status(403).json({
+        success: false,
+        message: "Solo un Super Administrador puede modificar la cuenta de otro Super Administrador."
+      });
+      return;
+    }
+    if (!isCallerSuperAdmin && req.user?.sucursalId && Number(currentUserData.sucursal_id) !== Number(req.user.sucursalId)) {
+      res.status(403).json({
+        success: false,
+        message: "Solo puede editar usuarios pertenecientes a su propia sede."
+      });
+      return;
+    }
     let emailChanged = false;
     let normalizedNewEmail = "";
     if (email) {
@@ -2455,8 +2967,9 @@ async function updateUser(req, res) {
       }
     }
     if (sucursalId !== void 0) {
+      const targetSucursal = !isCallerSuperAdmin && req.user?.sucursalId ? Number(req.user.sucursalId) : sucursalId || null;
       updates.push("sucursal_id = ?");
-      params.push(sucursalId || null);
+      params.push(targetSucursal);
     }
     if (req.body.fechaVigencia !== void 0) {
       const cleanVig = req.body.fechaVigencia && String(req.body.fechaVigencia).trim() ? String(req.body.fechaVigencia).trim().slice(0, 10) : null;
@@ -2526,8 +3039,9 @@ async function toggleUserStatus(req, res) {
     const userId = Number(req.params.id);
     let { estado } = req.body || {};
     const [targetUser] = await pool.query(
-      `SELECT u.id, u.username, e.nombre AS estadoActual
+      `SELECT u.id, u.username, u.sucursal_id, r.codigo AS rolCodigo, e.nombre AS estadoActual
        FROM usuarios u
+       JOIN roles r ON u.rol_id = r.id
        JOIN estados e ON u.estado_id = e.id
        WHERE u.id = ?
        LIMIT 1`,
@@ -2535,6 +3049,14 @@ async function toggleUserStatus(req, res) {
     );
     if (targetUser.length === 0) {
       res.status(404).json({ success: false, message: "Usuario no encontrado." });
+      return;
+    }
+    const isCallerSuperAdmin = String(req.user?.rol || "").toUpperCase() === "SUPERADMIN";
+    if (!isCallerSuperAdmin && req.user?.sucursalId && Number(targetUser[0].sucursal_id) !== Number(req.user.sucursalId)) {
+      res.status(403).json({
+        success: false,
+        message: "Solo puede activar o desactivar usuarios pertenecientes a su propia sede."
+      });
       return;
     }
     if (!estado) {
@@ -2550,8 +3072,8 @@ async function toggleUserStatus(req, res) {
       res.status(400).json({ success: false, message: "No puede desactivar su propia cuenta." });
       return;
     }
-    if (targetUser[0].username === "superadmin" && estado === "INACTIVO") {
-      res.status(400).json({ success: false, message: "La cuenta ra\xEDz Super Administrador no puede ser desactivada." });
+    if ((targetUser[0].username === "superadmin" || targetUser[0].rolCodigo === "SUPERADMIN") && estado === "INACTIVO") {
+      res.status(403).json({ success: false, message: "Las cuentas Super Administrador no pueden ser desactivadas." });
       return;
     }
     await pool.query(
@@ -2634,6 +3156,32 @@ async function resetUserPassword(req, res) {
   try {
     const userId = Number(req.params.id);
     const { nuevaPassword } = req.body || {};
+    const [targetRoleRows] = await pool.query(
+      `SELECT u.username, u.sucursal_id, r.codigo AS rolCodigo
+       FROM usuarios u
+       JOIN roles r ON u.rol_id = r.id
+       WHERE u.id = ? LIMIT 1`,
+      [userId]
+    );
+    if (targetRoleRows.length === 0) {
+      res.status(404).json({ success: false, message: "Usuario no encontrado." });
+      return;
+    }
+    const isCallerSuperAdmin = String(req.user?.rol || "").toUpperCase() === "SUPERADMIN";
+    if ((targetRoleRows[0].username === "superadmin" || targetRoleRows[0].rolCodigo === "SUPERADMIN") && !isCallerSuperAdmin) {
+      res.status(403).json({
+        success: false,
+        message: "Solo un Super Administrador puede restablecer la contrase\xF1a de un Super Administrador."
+      });
+      return;
+    }
+    if (!isCallerSuperAdmin && req.user?.sucursalId && Number(targetRoleRows[0].sucursal_id) !== Number(req.user.sucursalId)) {
+      res.status(403).json({
+        success: false,
+        message: "Solo puede restablecer contrase\xF1as de usuarios pertenecientes a su propia sede."
+      });
+      return;
+    }
     let finalPassword = "";
     if (nuevaPassword && typeof nuevaPassword === "string" && nuevaPassword.trim().length > 0) {
       if (nuevaPassword.trim().length < 6) {
@@ -2717,7 +3265,7 @@ async function gestionarRenovacionUsuario(req, res) {
       return;
     }
     const [rows] = await pool.query(
-      "SELECT id, nombre_completo, username FROM usuarios WHERE id = ? LIMIT 1",
+      "SELECT id, nombre_completo, username, sucursal_id FROM usuarios WHERE id = ? LIMIT 1",
       [userId]
     );
     if (rows.length === 0) {
@@ -2725,6 +3273,14 @@ async function gestionarRenovacionUsuario(req, res) {
       return;
     }
     const u = rows[0];
+    const isCallerSuperAdmin = String(req.user?.rol || "").toUpperCase() === "SUPERADMIN";
+    if (!isCallerSuperAdmin && req.user?.sucursalId && Number(u.sucursal_id) !== Number(req.user.sucursalId)) {
+      res.status(403).json({
+        success: false,
+        message: "Solo puede gestionar renovaciones de usuarios pertenecientes a su propia sede."
+      });
+      return;
+    }
     if (accion === "RENOVAR") {
       const cleanFecha = nuevaFechaVigencia && String(nuevaFechaVigencia).trim() ? String(nuevaFechaVigencia).trim().slice(0, 10) : null;
       if (cleanFecha) {
@@ -3105,20 +3661,20 @@ async function setPresencia(req, res) {
 var router2 = Router2();
 router2.get("/usuarios", authenticateToken, getUsers);
 router2.get("/usuarios/:id", authenticateToken, getUserById);
-router2.post("/usuarios", authenticateToken, requireRoles("ADMIN", "SUPERADMIN"), createUser);
-router2.put("/usuarios/:id", authenticateToken, requireRoles("ADMIN", "SUPERADMIN"), updateUser);
-router2.delete("/usuarios/:id", authenticateToken, requireRoles("ADMIN", "SUPERADMIN"), deleteUser);
-router2.patch("/usuarios/:id/estado", authenticateToken, requireRoles("ADMIN", "SUPERADMIN"), toggleUserStatus);
-router2.patch("/usuarios/:id/reset-password", authenticateToken, requireRoles("ADMIN", "SUPERADMIN"), resetUserPassword);
-router2.patch("/usuarios/:id/desbloquear", authenticateToken, requireRoles("ADMIN", "SUPERADMIN"), unlockUser);
-router2.put("/usuarios/:id/renovacion", authenticateToken, requireRoles("ADMIN", "SUPERADMIN"), gestionarRenovacionUsuario);
+router2.post("/usuarios", authenticateToken, requirePermission("usuarios", "ADMIN", "SUPERADMIN"), createUser);
+router2.put("/usuarios/:id", authenticateToken, requirePermission("usuarios", "ADMIN", "SUPERADMIN"), updateUser);
+router2.delete("/usuarios/:id", authenticateToken, requirePermission("usuarios", "ADMIN", "SUPERADMIN"), deleteUser);
+router2.patch("/usuarios/:id/estado", authenticateToken, requirePermission("usuarios", "ADMIN", "SUPERADMIN"), toggleUserStatus);
+router2.patch("/usuarios/:id/reset-password", authenticateToken, requirePermission("usuarios", "ADMIN", "SUPERADMIN"), resetUserPassword);
+router2.patch("/usuarios/:id/desbloquear", authenticateToken, requirePermission("usuarios", "ADMIN", "SUPERADMIN"), unlockUser);
+router2.put("/usuarios/:id/renovacion", authenticateToken, requirePermission("usuarios", "ADMIN", "SUPERADMIN"), gestionarRenovacionUsuario);
 router2.get("/empresa", authenticateToken, getCompany);
 router2.get("/sucursales", authenticateToken, getBranches);
 router2.get("/roles", authenticateToken, getRoles);
-router2.post("/roles", authenticateToken, requireRoles("ADMIN", "SUPERADMIN"), createRole);
-router2.put("/roles/:id", authenticateToken, requireRoles("ADMIN", "SUPERADMIN"), updateRole);
-router2.patch("/roles/:id/estado", authenticateToken, requireRoles("ADMIN", "SUPERADMIN"), toggleRoleStatus);
-router2.delete("/roles/:id", authenticateToken, requireRoles("ADMIN", "SUPERADMIN"), deleteRole);
+router2.post("/roles", authenticateToken, requirePermission("usuarios", "ADMIN", "SUPERADMIN"), createRole);
+router2.put("/roles/:id", authenticateToken, requirePermission("usuarios", "ADMIN", "SUPERADMIN"), updateRole);
+router2.patch("/roles/:id/estado", authenticateToken, requirePermission("usuarios", "ADMIN", "SUPERADMIN"), toggleRoleStatus);
+router2.delete("/roles/:id", authenticateToken, requirePermission("usuarios", "ADMIN", "SUPERADMIN"), deleteRole);
 router2.get("/permisos", authenticateToken, getPermisos);
 router2.get("/presencia", authenticateToken, getPresencia);
 router2.put("/presencia", authenticateToken, setPresencia);
@@ -6049,7 +6605,7 @@ async function enviarComprobanteEmail(req, res) {
         clienteDireccion: v.clienteDireccion || saleData?.clienteDireccion || "Chiclayo, Per\xFA",
         codigoComprobante: v.codigoComprobante || saleData?.codigoComprobante || "B001-000101",
         tipoComprobante: v.tipoComprobanteNombre || saleData?.tipoComprobante || "BOLETA DE VENTA ELECTR\xD3NICA",
-        fechaVenta: v.fechaVenta ? new Date(v.fechaVenta).toLocaleString("es-PE", { hour12: false }) : saleData?.fecha || (/* @__PURE__ */ new Date()).toLocaleString("es-PE", { hour12: false }),
+        fechaVenta: v.fechaVenta ? new Date(v.fechaVenta).toLocaleString("es-PE", { timeZone: "America/Lima", hour12: false }) : saleData?.fecha || (/* @__PURE__ */ new Date()).toLocaleString("es-PE", { timeZone: "America/Lima", hour12: false }),
         vendedorNombre: v.vendedorNombre || saleData?.vendedorNombre || "Cajero MG Solutions",
         sucursalNombre: v.sucursalNombre || saleData?.sucursal || "Principal - Chiclayo Centro",
         metodoPago: v.metodoPagoNombre || saleData?.metodoPago || "EFECTIVO",
@@ -6161,6 +6717,26 @@ async function initWorkshopBitacoraTable() {
         INDEX idx_orden_bitacora_orden (orden_id)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
+    const colsToEnsure = [
+      { name: "adelanto_pagado", ddl: "ADD COLUMN adelanto_pagado DECIMAL(10,2) NOT NULL DEFAULT 0.00" },
+      { name: "estado_estetico", ddl: "ADD COLUMN estado_estetico VARCHAR(255) NULL" },
+      { name: "password_equipo", ddl: "ADD COLUMN password_equipo VARCHAR(120) NULL" },
+      { name: "especificaciones_ingreso", ddl: "ADD COLUMN especificaciones_ingreso TEXT NULL" }
+    ];
+    for (const col of colsToEnsure) {
+      try {
+        const [exists] = await pool.query(
+          `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+           WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'ordenes_servicio' AND COLUMN_NAME = ?`,
+          [col.name]
+        );
+        if (exists.length === 0) {
+          await pool.query(`ALTER TABLE ordenes_servicio ${col.ddl}`);
+        }
+      } catch (colErr) {
+        console.warn(`No se pudo asegurar columna ${col.name} en ordenes_servicio:`, colErr);
+      }
+    }
   } catch (err) {
     console.warn("initWorkshopBitacoraTable fallback:", err);
   }
@@ -6194,6 +6770,10 @@ async function getOrdenes(req, res) {
         os.diagnostico,
         os.solucion,
         os.costo_servicio AS costoTotal,
+        COALESCE(os.adelanto_pagado, 0) AS adelantoPagado,
+        os.estado_estetico AS estadoEstetico,
+        os.password_equipo AS passwordEquipo,
+        os.especificaciones_ingreso AS especificacionesIngreso,
         os.estado_orden_id AS estadoOrdenId,
         eos.codigo AS estadoCodigo,
         eos.nombre AS estadoNombre,
@@ -6281,7 +6861,7 @@ async function getOrdenes(req, res) {
           if (!bitacorasMap.has(b.orden_id)) bitacorasMap.set(b.orden_id, []);
           bitacorasMap.get(b.orden_id).push({
             id: `b-${b.id}`,
-            fecha: new Date(b.fecha).toLocaleString("es-PE", { hour12: false }),
+            fecha: new Date(b.fecha).toLocaleString("es-PE", { timeZone: "America/Lima", hour12: false }),
             autorNombre: b.autorNombre || "Taller",
             autorRol: b.autorRol || "TECNICO",
             titulo: b.titulo || "Avance",
@@ -6299,12 +6879,15 @@ async function getOrdenes(req, res) {
       const serviciosManoObra = serviciosMap.get(r.id) || [];
       const costoTotalRepuestos = repuestos.reduce((sum, x) => sum + (Number(x.total) || 0), 0);
       const costoTotalManoObra = serviciosManoObra.reduce((sum, x) => sum + (Number(x.precio) || 0), 0);
-      const costoTotal = Number(r.costoTotal) || costoTotalRepuestos + costoTotalManoObra;
+      const sumItems = costoTotalRepuestos + costoTotalManoObra;
+      const costoTotal = sumItems > 0 ? sumItems : Number(r.costoTotal) || 0;
+      const adelantoPagado = Number(r.adelantoPagado) || 0;
+      const saldoPendiente = Math.max(0, costoTotal - adelantoPagado);
       const dbBitacora = bitacorasMap.get(r.id) || [];
       const bitacoraFinal = dbBitacora.length > 0 ? dbBitacora : [
         {
           id: `b-${r.id}-init`,
-          fecha: new Date(r.fechaIngreso).toLocaleString("es-PE", { hour12: false }),
+          fecha: new Date(r.fechaIngreso).toLocaleString("es-PE", { timeZone: "America/Lima", hour12: false }),
           autorNombre: r.recepcionadoPorNombre || "Recepci\xF3n",
           autorRol: "RECEPCION",
           titulo: "Ingreso al Taller",
@@ -6324,10 +6907,11 @@ async function getOrdenes(req, res) {
         marca: r.marca || "GEN\xC9RICO",
         modelo: r.modelo || "Est\xE1ndar",
         numeroSerie: r.numeroSerie || "S/N",
-        passwordEquipo: "No aplica",
+        passwordEquipo: r.passwordEquipo ? String(r.passwordEquipo).trim() : "No aplica",
         accesoriosDejados: accesoriosArr,
         fallaReportada: r.fallaReportada || "Revisi\xF3n preventiva",
-        estadoEstetico: "Buen estado general",
+        estadoEstetico: r.estadoEstetico ? String(r.estadoEstetico).trim() : "No especificado",
+        especificacionesIngreso: r.especificacionesIngreso ? String(r.especificacionesIngreso).trim() : "",
         sucursalId: r.sucursalId || 1,
         sucursalNombre: r.sucursalNombre || "Principal - Chiclayo Centro",
         prioridad: PRIORIDAD_INV_MAP[r.prioridadId] || "NORMAL",
@@ -6335,16 +6919,16 @@ async function getOrdenes(req, res) {
         tecnicoNombre: r.tecnicoNombre || "Especialista Asignado",
         recepcionadoPorId: r.recepcionadoPorId || 1,
         recepcionadoPorNombre: r.recepcionadoPorNombre || "Recepci\xF3n",
-        fechaIngreso: new Date(r.fechaIngreso).toLocaleString("es-PE", { hour12: false }),
-        fechaEstimadaEntrega: r.fechaEstimadaEntrega ? new Date(r.fechaEstimadaEntrega).toLocaleDateString("es-PE") : "En 24 a 48 horas h\xE1biles",
+        fechaIngreso: new Date(r.fechaIngreso).toLocaleString("es-PE", { timeZone: "America/Lima", hour12: false }),
+        fechaEstimadaEntrega: r.fechaEstimadaEntrega ? new Date(r.fechaEstimadaEntrega).toLocaleDateString("es-PE", { timeZone: "America/Lima" }) : "En 24 a 48 horas h\xE1biles",
         estado: ESTADO_INV_MAP[r.estadoOrdenId] || "RECEPCIONADO",
         repuestos,
         serviciosManoObra,
         costoTotalRepuestos,
         costoTotalManoObra,
         costoTotal,
-        adelantoPagado: 0,
-        saldoPendiente: costoTotal,
+        adelantoPagado,
+        saldoPendiente,
         bitacora: bitacoraFinal,
         comunicaciones: [],
         garantiaDias: r.codigo.startsWith("GAR") ? 180 : 90
@@ -6365,12 +6949,16 @@ async function createOrden(req, res) {
       marca,
       modelo,
       numeroSerie,
-      accesorios = "Cargador original",
+      accesorios = "Solo equipo",
       fallaReportada,
       prioridad = "NORMAL",
       tecnicoId,
       esGarantia = false,
       costoServicio = 0,
+      adelantoPagado = 0,
+      estadoEstetico = "",
+      passwordEquipo = "",
+      especificacionesIngreso = "",
       observaciones = ""
     } = req.body;
     const recepcionadoPorId = req.user?.userId || 1;
@@ -6427,12 +7015,15 @@ async function createOrden(req, res) {
     }
     const prioridadId = PRIORIDAD_MAP[String(prioridad).toUpperCase()] || 1;
     const targetSucursalId = req.body.sucursalId && !isNaN(Number(req.body.sucursalId)) ? Number(req.body.sucursalId) : req.user?.sucursalId || 1;
+    const finalAdelanto = esGarantia ? 0 : Math.max(0, Number(adelantoPagado) || 0);
+    const finalCostoServicio = esGarantia ? 0 : Math.max(0, Number(costoServicio) || 0);
     const [ordenRes] = await connection.query(
       `INSERT INTO ordenes_servicio (
         codigo, cliente_id, sucursal_id, equipo_id, usuario_recibe_id, usuario_tecnico_id,
-        descripcion_falla, costo_servicio, estado_orden_id, prioridad_id,
+        descripcion_falla, costo_servicio, adelanto_pagado, estado_estetico, password_equipo,
+        especificaciones_ingreso, estado_orden_id, prioridad_id,
         fecha_ingreso, fecha_promesa, observaciones
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, NOW(), DATE_ADD(NOW(), INTERVAL 2 DAY), ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, NOW(), DATE_ADD(NOW(), INTERVAL 2 DAY), ?)`,
       [
         codigoOrden,
         finalClienteId,
@@ -6441,13 +7032,28 @@ async function createOrden(req, res) {
         recepcionadoPorId,
         finalTecnicoId,
         fallaReportada ? String(fallaReportada).trim() : "Revisi\xF3n general del equipo",
-        Number(costoServicio) || 0,
+        finalCostoServicio,
+        finalAdelanto,
+        estadoEstetico ? String(estadoEstetico).trim() : null,
+        passwordEquipo ? String(passwordEquipo).trim() : null,
+        especificacionesIngreso ? String(especificacionesIngreso).trim() : null,
         prioridadId,
         observaciones ? String(observaciones).trim() : null
       ]
     );
     try {
       const autorInit = req.user?.nombreCompleto || "Recepci\xF3n";
+      const extraDetalle = [];
+      if (especificacionesIngreso && String(especificacionesIngreso).trim()) {
+        extraDetalle.push(`Specs: ${String(especificacionesIngreso).trim()}`);
+      }
+      if (estadoEstetico && String(estadoEstetico).trim()) {
+        extraDetalle.push(`Estado est\xE9tico: ${String(estadoEstetico).trim()}`);
+      }
+      if (finalAdelanto > 0) {
+        extraDetalle.push(`Adelanto en caja: S/ ${finalAdelanto.toFixed(2)}`);
+      }
+      const descBitacora = `Equipo ingresado con motivo / falla: "${fallaReportada ? String(fallaReportada).trim() : "Revisi\xF3n general"}".${extraDetalle.length > 0 ? " " + extraDetalle.join(" | ") + "." : ""}`;
       await connection.query(
         `INSERT INTO orden_bitacora (orden_id, usuario_id, autor_nombre, autor_rol, titulo, descripcion, estado_nuevo, fecha)
          VALUES (?, ?, ?, 'RECEPCION', 'Ingreso al Taller', ?, 'RECEPCIONADO', NOW())`,
@@ -6455,7 +7061,7 @@ async function createOrden(req, res) {
           ordenRes.insertId,
           recepcionadoPorId,
           autorInit,
-          `Equipo ingresado con motivo / falla: "${fallaReportada ? String(fallaReportada).trim() : "Revisi\xF3n general"}".`
+          descBitacora
         ]
       );
     } catch (bitErr) {
@@ -6768,7 +7374,7 @@ async function sendTicketEmail(req, res) {
       clienteDocumento,
       clienteTelefono,
       codigoOrden,
-      fechaIngreso: fechaIngreso || (/* @__PURE__ */ new Date()).toLocaleString("es-PE"),
+      fechaIngreso: fechaIngreso || (/* @__PURE__ */ new Date()).toLocaleString("es-PE", { timeZone: "America/Lima" }),
       tipoEquipo: tipoEquipo || "Dispositivo / Equipo",
       marca: marca || "EQUIPO",
       modelo: modelo || "Est\xE1ndar",
@@ -6828,6 +7434,10 @@ async function getTrackingPublico(req, res) {
         os.diagnostico,
         os.solucion,
         os.costo_servicio AS costoTotal,
+        COALESCE(os.adelanto_pagado, 0) AS adelantoPagado,
+        os.estado_estetico AS estadoEstetico,
+        os.password_equipo AS passwordEquipo,
+        os.especificaciones_ingreso AS especificacionesIngreso,
         os.estado_orden_id AS estadoOrdenId,
         eos.codigo AS estadoCodigo,
         eos.nombre AS estadoNombre,
@@ -6882,7 +7492,10 @@ async function getTrackingPublico(req, res) {
     }));
     const costoTotalRepuestos = repuestos.reduce((sum, x) => sum + (Number(x.total) || 0), 0);
     const costoTotalManoObra = serviciosManoObra.reduce((sum, x) => sum + (Number(x.precio) || 0), 0);
-    const costoTotal = Number(r.costoTotal) || costoTotalRepuestos + costoTotalManoObra;
+    const sumItems = costoTotalRepuestos + costoTotalManoObra;
+    const costoTotal = sumItems > 0 ? sumItems : Number(r.costoTotal) || 0;
+    const adelantoPagado = Number(r.adelantoPagado) || 0;
+    const saldoPendiente = Math.max(0, costoTotal - adelantoPagado);
     const accesoriosArr = r.accesorios ? typeof r.accesorios === "string" && r.accesorios.includes(",") ? r.accesorios.split(",").map((a) => a.trim()) : [r.accesorios] : ["Solo equipo"];
     const estadoKey = ESTADO_INV_MAP[r.estadoOrdenId] || "RECEPCIONADO";
     let bitacoraFinal = [];
@@ -6897,7 +7510,7 @@ async function getTrackingPublico(req, res) {
       );
       bitacoraFinal = bitacoraRows.map((b) => ({
         id: `b-${b.id}`,
-        fecha: new Date(b.fecha).toLocaleString("es-PE", { hour12: false }),
+        fecha: new Date(b.fecha).toLocaleString("es-PE", { timeZone: "America/Lima", hour12: false }),
         autorNombre: b.autorNombre || "Taller",
         autorRol: b.autorRol || "TECNICO",
         titulo: b.titulo || "Avance",
@@ -6911,7 +7524,7 @@ async function getTrackingPublico(req, res) {
       bitacoraFinal = [
         {
           id: `b-${r.id}-curr`,
-          fecha: new Date(r.fechaIngreso).toLocaleString("es-PE", { hour12: false }),
+          fecha: new Date(r.fechaIngreso).toLocaleString("es-PE", { timeZone: "America/Lima", hour12: false }),
           autorNombre: r.recepcionadoPorNombre || "Soporte T\xE9cnico",
           autorRol: "SISTEMA",
           titulo: estadoKey === "PRESUPUESTADO" ? "\u{1F4CB} Presupuesto Elaborado para Aprobaci\xF3n" : `Estado: ${r.estadoNombre}`,
@@ -6932,25 +7545,26 @@ async function getTrackingPublico(req, res) {
       marca: r.marca || "GEN\xC9RICO",
       modelo: r.modelo || "Est\xE1ndar",
       numeroSerie: r.numeroSerie || "S/N",
-      passwordEquipo: "No aplica",
+      passwordEquipo: r.passwordEquipo ? String(r.passwordEquipo).trim() : "No aplica",
       accesoriosDejados: accesoriosArr,
       fallaReportada: r.fallaReportada || "Revisi\xF3n preventiva",
-      estadoEstetico: "Buen estado general",
+      estadoEstetico: r.estadoEstetico ? String(r.estadoEstetico).trim() : "No especificado",
+      especificacionesIngreso: r.especificacionesIngreso ? String(r.especificacionesIngreso).trim() : "",
       prioridad: PRIORIDAD_INV_MAP[r.prioridadId] || "NORMAL",
       tecnicoId: r.tecnicoId || 1,
       tecnicoNombre: r.tecnicoNombre || "Especialista Asignado",
       recepcionadoPorId: r.recepcionadoPorId || 1,
       recepcionadoPorNombre: r.recepcionadoPorNombre || "Recepci\xF3n",
-      fechaIngreso: new Date(r.fechaIngreso).toLocaleString("es-PE", { hour12: false }),
-      fechaEstimadaEntrega: r.fechaEstimadaEntrega ? new Date(r.fechaEstimadaEntrega).toLocaleDateString("es-PE") : "En 24 a 48 horas h\xE1biles",
+      fechaIngreso: new Date(r.fechaIngreso).toLocaleString("es-PE", { timeZone: "America/Lima", hour12: false }),
+      fechaEstimadaEntrega: r.fechaEstimadaEntrega ? new Date(r.fechaEstimadaEntrega).toLocaleDateString("es-PE", { timeZone: "America/Lima" }) : "En 24 a 48 horas h\xE1biles",
       estado: estadoKey,
       repuestos,
       serviciosManoObra,
       costoTotalRepuestos,
       costoTotalManoObra,
       costoTotal,
-      adelantoPagado: 0,
-      saldoPendiente: costoTotal,
+      adelantoPagado,
+      saldoPendiente,
       bitacora: bitacoraFinal,
       comunicaciones: [],
       garantiaDias: r.codigo.startsWith("GAR") ? 180 : 90
@@ -7020,7 +7634,7 @@ var workshop_routes_default = router10;
 import { Router as Router11 } from "express";
 
 // server/controllers/transfer.controller.ts
-var isGlobalAdminRole = (rol) => rol === "SUPERADMIN" || rol === "ADMIN";
+var isGlobalAdminRole = (rol) => String(rol || "").toUpperCase() === "SUPERADMIN";
 async function getMovimientos(req, res) {
   try {
     const { tipo, estado, sedeId } = req.query;
@@ -7510,7 +8124,7 @@ import { Router as Router12 } from "express";
 
 // server/controllers/purchase.controller.ts
 init_mailer();
-var isGlobalAdminRole2 = (rol) => rol === "SUPERADMIN" || rol === "ADMIN";
+var isGlobalAdminRole2 = (rol) => String(rol || "").toUpperCase() === "SUPERADMIN";
 var canAccessOrderBranch = (req, orderSucursalId) => {
   if (isGlobalAdminRole2(req.user?.rol) || !req.user?.sucursalId) return true;
   return Number(orderSucursalId) === Number(req.user.sucursalId);
@@ -7781,6 +8395,17 @@ async function getCompras(req, res) {
       if (matchDoc) {
         docFisicoRecepcion = matchDoc[1].trim();
       }
+      let recepcionParcial = false;
+      let productosOmitidos = [];
+      let motivoIncidenciaParcial = "";
+      const matchParcial = rawObs.match(
+        /RECEPCI[ÓO]N PARCIAL\s*[—-]\s*No ingres[óo]:\s*([^|]+?)(?:\s*\|\s*Motivo:\s*(.+))?$/i
+      );
+      if (matchParcial) {
+        recepcionParcial = true;
+        productosOmitidos = (matchParcial[1] || "").split(",").map((s) => s.replace(/\s*\(x\d+\)\s*$/i, "").trim()).filter(Boolean);
+        motivoIncidenciaParcial = (matchParcial[2] || "").trim();
+      }
       const cleanObs = rawObs.replace(/^\[PEDIDO_SOLICITADO\]\s*/i, "").replace(/^\[PEDIDO_APROBADO\]\s*/i, "").replace(/^\[RECIBIDO_ALMACEN\]\s*/i, "").replace(/\[Aprobado por:[^\]]+\]\s*/gi, "").replace(/\[Recepcionado por:[^\]]+\]\s*/gi, "").replace(/\[Doc F[í\u00ED]sico:[^\]]+\]\s*/gi, "").trim();
       const estadoResolved = c.estado !== "ACTIVO" ? "ANULADA" : isReceived ? "REGISTRADA" : isApprovedOrder ? "APROBADO" : isPendingOrder ? "SOLICITADO" : "REGISTRADA";
       const tipoCompResolved = c.codigoComprobante.startsWith("OC-") ? "ORDEN_COMPRA" : c.codigoComprobante.startsWith("F") ? "FACTURA" : c.codigoComprobante.startsWith("B") ? "BOLETA" : "GUIA_REMISION";
@@ -7797,7 +8422,7 @@ async function getCompras(req, res) {
         sucursalDestino: c.sucursalDestino,
         compradorId: c.compradorId || 1,
         compradorNombre: c.compradorNombre,
-        fecha: new Date(c.fecha).toLocaleString("es-PE"),
+        fecha: new Date(c.fecha).toLocaleString("es-PE", { timeZone: "America/Lima" }),
         items: itemsMap.get(c.id) || [],
         subtotal: sub,
         igv,
@@ -7807,6 +8432,9 @@ async function getCompras(req, res) {
         recepcionadoPor: recepcionadoPor || void 0,
         fechaRecepcion: fechaRecepcion || void 0,
         docFisicoRecepcion: docFisicoRecepcion || void 0,
+        recepcionParcial,
+        productosOmitidos: productosOmitidos.length > 0 ? productosOmitidos : void 0,
+        motivoIncidenciaParcial: motivoIncidenciaParcial || void 0,
         observaciones: cleanObs
       };
     });
@@ -8054,8 +8682,11 @@ async function recepcionarCompra(req, res) {
       // Record<number, number>
       destinosPorProducto = {},
       // Record<number, string>
-      mostrarEnPosPorProducto = {}
+      mostrarEnPosPorProducto = {},
       // Record<number, boolean>
+      productosConformesIds,
+      // number[] opcional (recepción parcial por ítem conforme)
+      motivoIncidenciaParcial = ""
     } = req.body;
     const [compraRows] = await connection.query(
       "SELECT id, codigo, sucursal_id, estado_id, observaciones FROM compras WHERE id = ?",
@@ -8090,8 +8721,27 @@ async function recepcionarCompra(req, res) {
        WHERE dc.compra_id = ?`,
       [compraId]
     );
+    const hasPartialSelection = Array.isArray(productosConformesIds);
+    const conformedSet = hasPartialSelection ? new Set(productosConformesIds.map((id) => Number(id))) : null;
+    const itemsARecibir = conformedSet ? items.filter((it) => conformedSet.has(Number(it.productoId))) : items;
+    const itemsOmitidos = conformedSet ? items.filter((it) => !conformedSet.has(Number(it.productoId))) : [];
+    if (itemsARecibir.length === 0) {
+      res.status(400).json({
+        success: false,
+        message: "Debe marcar al menos un producto como conforme para ingresar al stock, o rechazar el pedido completo."
+      });
+      return;
+    }
+    const cleanMotivoParcial = String(motivoIncidenciaParcial || "").trim();
+    if (itemsOmitidos.length > 0 && cleanMotivoParcial.length < 3) {
+      res.status(400).json({
+        success: false,
+        message: "Debe ingresar un motivo / justificaci\xF3n para los productos no conformes o faltantes."
+      });
+      return;
+    }
     const blockedSeries = /* @__PURE__ */ new Set(["123456", "1234567", "12345678", "012345", "SINSERIE", "NOAPLICA", "TEST123", "PRUEBA1", "SERIE123"]);
-    for (const it of items) {
+    for (const it of itemsARecibir) {
       const providedSeries = Array.isArray(seriesPorProducto[it.productoId]) ? seriesPorProducto[it.productoId].map((s) => String(s).trim().toUpperCase()).filter(Boolean) : [];
       if (providedSeries.length < Number(it.cantidad)) {
         res.status(400).json({
@@ -8113,7 +8763,7 @@ async function recepcionarCompra(req, res) {
     }
     await connection.beginTransaction();
     const targetSucursalId = Number(cmp.sucursal_id) || 1;
-    for (const it of items) {
+    for (const it of itemsARecibir) {
       const prodId = Number(it.productoId);
       const cant = Number(it.cantidad) || 1;
       const costoUnit = Number(it.costoUnit) || 0;
@@ -8202,16 +8852,18 @@ async function recepcionarCompra(req, res) {
     const docTipoLabel = tipoDocumentoRecepcion === "FACTURA" ? "FACTURA" : "GU\xCDA DE REMISI\xD3N";
     const docTag = docParts.length > 0 ? `[Doc F\xEDsico: ${docParts.join(" | ")}]` : fallbackDocNum ? `[Doc F\xEDsico: ${docTipoLabel} N\xBA ${fallbackDocNum}]` : "";
     const prevCleanObs = rawObs.replace(/^\[PEDIDO_SOLICITADO\]\s*/i, "").replace(/^\[PEDIDO_APROBADO\]\s*/i, "").trim();
-    const finalObs = `[RECIBIDO_ALMACEN] ${docTag} [Recepcionado por: ${receiverName} | ${fechaRecStr}] ${prevCleanObs}${observacionesRecepcion.trim() ? ` | Recepci\xF3n: ${observacionesRecepcion.trim()}` : ""}`;
+    const partialNote = itemsOmitidos.length > 0 ? ` | RECEPCI\xD3N PARCIAL \u2014 No ingres\xF3: ${itemsOmitidos.map((it) => `${it.nombre} (x${it.cantidad})`).join(", ")} | Motivo: ${cleanMotivoParcial}` : "";
+    const finalObs = `[RECIBIDO_ALMACEN] ${docTag} [Recepcionado por: ${receiverName} | ${fechaRecStr}] ${prevCleanObs}${observacionesRecepcion.trim() ? ` | Recepci\xF3n: ${observacionesRecepcion.trim()}` : ""}${partialNote}`;
     const finalCodigo = cleanFactura || cleanGuia || fallbackDocNum || cmp.codigo;
     await connection.query(
       "UPDATE compras SET codigo = ?, observaciones = ?, updated_at = NOW() WHERE id = ?",
       [finalCodigo, finalObs, compraId]
     );
     await connection.commit();
+    const successMsg = itemsOmitidos.length > 0 ? `Recepci\xF3n parcial registrada (${finalCodigo}). Se sumaron ${itemsARecibir.length} de ${items.length} producto(s) al stock. Omitidos: ${itemsOmitidos.map((i) => i.nombre).join(", ")}.` : `Mercader\xEDa recepcionada conforme (${finalCodigo}). El stock ya est\xE1 disponible para Ventas POS y Taller T\xE9cnico.`;
     res.json({
       success: true,
-      message: `Mercader\xEDa recepcionada conforme (${finalCodigo}). El stock ya est\xE1 disponible para Ventas POS y Taller T\xE9cnico.`,
+      message: successMsg,
       codigoComprobante: finalCodigo,
       estado: "REGISTRADA"
     });
@@ -8372,7 +9024,7 @@ async function aprobarCompra(req, res) {
     }
     const approverName = req.user?.nombre || req.user?.username || "Administraci\xF3n";
     const cleanObs = rawObs.replace(/^\[PEDIDO_SOLICITADO\]\s*/i, "").trim();
-    const newObs = `[PEDIDO_APROBADO] [Aprobado por: ${approverName} - ${(/* @__PURE__ */ new Date()).toLocaleString("es-PE")}] ${cleanObs}`;
+    const newObs = `[PEDIDO_APROBADO] [Aprobado por: ${approverName} - ${(/* @__PURE__ */ new Date()).toLocaleString("es-PE", { timeZone: "America/Lima" })}] ${cleanObs}`;
     await connection.query(
       "UPDATE compras SET observaciones = ?, updated_at = NOW() WHERE id = ?",
       [newObs, compraId]
@@ -8837,7 +9489,6 @@ var ALL_MODULES = [
   "compras",
   "movimientos",
   "catalogo",
-  "repuestos-catalogo",
   "usuarios",
   "sucursales"
 ];
@@ -8847,6 +9498,7 @@ var LEGACY_MODULE_MAP = {
   categorias: "catalogo",
   marcas: "catalogo",
   "config-empresa": "sucursales",
+  "repuestos-catalogo": null,
   caja: null,
   equipos: null
 };
@@ -8872,13 +9524,10 @@ function normalizeRoleModuleList(raw, rolCodigo) {
       normalized.add(mapped);
     }
   }
-  if (rolCodigo === "TECNICO") {
-    normalized.add("repuestos-catalogo");
-  }
   return Array.from(normalized);
 }
 async function normalizeRolesModules() {
-  const SEED_KEY = "roles_modules_v2_2026_11";
+  const SEED_KEY = "roles_modules_v3_2026_12";
   try {
     await pool.query(`
       CREATE TABLE IF NOT EXISTS _catalog_seeds (

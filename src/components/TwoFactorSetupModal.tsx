@@ -316,3 +316,4 @@ export const TwoFactorSetupModal: React.FC<TwoFactorSetupModalProps> = ({ isOpen
     </div>
   );
 };
+

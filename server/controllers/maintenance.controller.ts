@@ -16,6 +16,8 @@ export async function restablecerSuperadminEmergencia(req: Request, res: Respons
     const [roles] = await pool.query<RowDataPacket[]>('SELECT id FROM roles WHERE codigo = "SUPERADMIN" LIMIT 1');
     const superadminRoleId = roles[0]?.id;
 
+    const officialEmail = (process.env.SUPERADMIN_EMAIL || 'mgsolutionsg@gmail.com').trim().toLowerCase();
+
     if (superadminRoleId) {
       await pool.query(
         `UPDATE usuarios 
@@ -24,8 +26,8 @@ export async function restablecerSuperadminEmergencia(req: Request, res: Respons
              intentos_fallidos = 0, 
              bloqueado_hasta = NULL, 
              requiere_cambio_password = FALSE 
-         WHERE username = 'superadmin' OR email = 'superadmin@mgsolutions.pe'`,
-        [passwordHash, superadminRoleId]
+         WHERE rol_id = ? OR LOWER(email) = ?`,
+        [passwordHash, superadminRoleId, superadminRoleId, officialEmail]
       );
     } else {
       await pool.query(
@@ -34,15 +36,15 @@ export async function restablecerSuperadminEmergencia(req: Request, res: Respons
              intentos_fallidos = 0, 
              bloqueado_hasta = NULL, 
              requiere_cambio_password = FALSE 
-         WHERE username = 'superadmin' OR email = 'superadmin@mgsolutions.pe'`,
-        [passwordHash]
+         WHERE LOWER(email) = ?`,
+        [passwordHash, officialEmail]
       );
     }
 
     res.json({
       success: true,
       message: 'Cuenta Super Administrador restablecida con éxito: rol SUPERADMIN restaurado, clave y bloqueo reiniciados.',
-      email: 'superadmin@mgsolutions.pe',
+      email: officialEmail,
       clave: defaultPassword,
     });
   } catch (error: any) {

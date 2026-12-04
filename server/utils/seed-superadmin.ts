@@ -92,9 +92,9 @@ export async function normalizeRolesModules(): Promise<void> {
 }
 
 export async function seedSuperAdmin(): Promise<void> {
-  const superadminName = process.env.SUPERADMIN_NAME || 'Super Administrador';
-  const superadminUsername = (process.env.SUPERADMIN_USERNAME || 'superadmin').trim().toLowerCase();
-  const superadminEmail = (process.env.SUPERADMIN_EMAIL || 'superadmin@mgsolutions.pe').trim().toLowerCase();
+  const superadminName = process.env.SUPERADMIN_NAME || 'JOSE MIGUEL ORLANDO OBLITAS JIMENEZ';
+  const superadminUsername = (process.env.SUPERADMIN_USERNAME || 'MG-854136').trim();
+  const superadminEmail = (process.env.SUPERADMIN_EMAIL || 'mgsolutionsg@gmail.com').trim().toLowerCase();
   const superadminPassword = process.env.SUPERADMIN_PASSWORD || 'CambiarEsto2026!';
 
   try {
@@ -133,30 +133,119 @@ export async function seedSuperAdmin(): Promise<void> {
       console.log(`✅ Rol SUPERADMIN creado con ID: ${superadminRoleId}`);
     }
 
-    // 2. Verificar si ya existe un usuario con rol SUPERADMIN o con ese username/email
-    const [existingUsers] = await pool.query<RowDataPacket[]>(
-      `SELECT u.id, u.username, u.email, r.codigo AS rol_codigo
-       FROM usuarios u
-       JOIN roles r ON u.rol_id = r.id
-       WHERE r.codigo = 'SUPERADMIN' OR u.username = ? OR u.email = ?
+    // 2. Buscar cuenta oficial del dueño (mgsolutionsg@gmail.com / MG-854136) y cuenta ficticia anterior (superadmin@mgsolutions.pe)
+    const [ownerRows] = await pool.query<RowDataPacket[]>(
+      `SELECT id, username, email, rol_id
+       FROM usuarios
+       WHERE LOWER(email) = ? OR UPPER(username) = UPPER(?)
+       ORDER BY id ASC
        LIMIT 1`,
-      [superadminUsername, superadminEmail]
+      [superadminEmail, superadminUsername]
     );
 
-    if (existingUsers.length > 0) {
-      const u = existingUsers[0];
-      const passwordHash = await hashPassword(superadminPassword);
+    const [legacyRows] = await pool.query<RowDataPacket[]>(
+      `SELECT id, username, email
+       FROM usuarios
+       WHERE LOWER(email) = 'superadmin@mgsolutions.pe' OR LOWER(username) = 'superadmin'
+       ORDER BY id ASC`
+    );
+
+    if (ownerRows.length > 0) {
+      const owner = ownerRows[0];
+      // Promover cuenta del dueño a SUPERADMIN sin sobrescribir su contraseña ni su 2FA
       await pool.query(
-        `UPDATE usuarios 
-         SET password_hash = ?, 
-             rol_id = ?,
-             intentos_fallidos = 0, 
-             bloqueado_hasta = NULL, 
-             requiere_cambio_password = FALSE 
+        `UPDATE usuarios
+         SET rol_id = ?,
+             estado_id = 1,
+             fecha_vigencia = NULL,
+             intentos_fallidos = 0,
+             bloqueado_hasta = NULL
          WHERE id = ?`,
-        [passwordHash, superadminRoleId, u.id]
+        [superadminRoleId, owner.id]
       );
-      console.log(`✅ Contraseña de Superadmin garantizada: '${superadminPassword}', rol SUPERADMIN restablecido e intentos fallidos a 0.`);
+
+      // Transferir historial y eliminar cualquier cuenta ficticia anterior (superadmin@mgsolutions.pe)
+      for (const leg of legacyRows) {
+        if (Number(leg.id) === Number(owner.id)) continue;
+        const conn = await pool.getConnection();
+        try {
+          await conn.beginTransaction();
+          const fkUpdates: [string, string][] = [
+            ['ventas', 'usuario_id'],
+            ['compras', 'usuario_id'],
+            ['ordenes_servicio', 'usuario_recibe_id'],
+            ['ordenes_servicio', 'usuario_tecnico_id'],
+            ['orden_bitacora', 'usuario_id'],
+            ['movimientos_inventario', 'solicitado_por'],
+            ['movimientos_inventario', 'aprobado_por'],
+            ['usuarios', 'created_by'],
+          ];
+          for (const [tbl, col] of fkUpdates) {
+            try {
+              await conn.query(`UPDATE \`${tbl}\` SET \`${col}\` = ? WHERE \`${col}\` = ?`, [owner.id, leg.id]);
+            } catch {
+              // Ignorar si la tabla o columna aún no existe
+            }
+          }
+          const childDeletes: [string, string][] = [
+            ['sesiones_tokens', 'usuario_id'],
+            ['codigos_recuperacion', 'usuario_id'],
+            ['auth_two_factor_challenges', 'usuario_id'],
+            ['usuario_permisos', 'usuario_id'],
+            ['vendedores', 'usuario_id'],
+            ['tecnicos', 'usuario_id'],
+          ];
+          for (const [tbl, col] of childDeletes) {
+            try {
+              await conn.query(`DELETE FROM \`${tbl}\` WHERE \`${col}\` = ?`, [leg.id]);
+            } catch {
+              // Ignorar si la tabla aún no existe
+            }
+          }
+          await conn.query('DELETE FROM usuarios WHERE id = ?', [leg.id]);
+          await conn.commit();
+          console.log(`✅ Cuenta ficticia '${leg.email}' transferida al dueño '${owner.email}' (ID ${owner.id}) y eliminada.`);
+        } catch (migErr) {
+          await conn.rollback();
+          console.warn(`⚠️ No se pudo eliminar cuenta ficticia '${leg.email}', desactivándola:`, migErr);
+          await pool.query(
+            'UPDATE usuarios SET estado_id = (SELECT id FROM estados WHERE nombre = "INACTIVO" LIMIT 1) WHERE id = ?',
+            [leg.id]
+          ).catch(() => {});
+        } finally {
+          conn.release();
+        }
+      }
+
+      console.log(`✅ Super Administrador activo confirmado: ${owner.email} (ID ${owner.id}). Contraseña y 2FA preservados.`);
+      return;
+    }
+
+    // 2b. Si solo existe la cuenta ficticia (BD nueva) y no existe aún la del dueño, actualizar su correo al oficial
+    if (legacyRows.length > 0) {
+      const leg = legacyRows[0];
+      await pool.query(
+        `UPDATE usuarios
+         SET email = ?,
+             nombre_completo = ?,
+             rol_id = ?,
+             estado_id = 1,
+             fecha_vigencia = NULL,
+             intentos_fallidos = 0,
+             bloqueado_hasta = NULL
+         WHERE id = ?`,
+        [superadminEmail, superadminName, superadminRoleId, leg.id]
+      );
+      console.log(`✅ Cuenta raíz actualizada al correo oficial del dueño: ${superadminEmail}`);
+      return;
+    }
+
+    // 2c. Si ya existe otro usuario con rol SUPERADMIN, respetarlo sin pisar su contraseña
+    const [anySuper] = await pool.query<RowDataPacket[]>(
+      `SELECT u.id, u.email FROM usuarios u JOIN roles r ON u.rol_id = r.id WHERE r.codigo = 'SUPERADMIN' LIMIT 1`
+    );
+    if (anySuper.length > 0) {
+      console.log(`✅ Cuenta SUPERADMIN existente preservada: ${anySuper[0].email}`);
       return;
     }
 
