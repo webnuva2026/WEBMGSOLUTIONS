@@ -265,6 +265,9 @@ export const TechnicalWorkshopView: React.FC<TechnicalWorkshopViewProps> = ({
     setIsPresupuestoUnlocked(false);
     setShowFallaAdicionalBox(false);
     setFallaAdicionalTexto('');
+    setSelectedProdId(0);
+    setRepuestoSearchQuery('');
+    setIsRepuestoDropdownOpen(false);
   }, [selectedOrder?.id]);
 
   const handleSendTicketEmail = async (orderToSend?: OrdenServicio, customEmail?: string) => {
@@ -634,19 +637,186 @@ export const TechnicalWorkshopView: React.FC<TechnicalWorkshopViewProps> = ({
   }, [productos, dbCategorias]);
 
   // Repuestos in detail
-  const [selectedProdId, setSelectedProdId] = useState<number>(() => repuestosDisponibles[0]?.id || 0);
+  const [selectedProdId, setSelectedProdId] = useState<number>(0);
+  const [repuestoSearchQuery, setRepuestoSearchQuery] = useState<string>('');
+  const [isRepuestoDropdownOpen, setIsRepuestoDropdownOpen] = useState<boolean>(false);
   const [repuestoCantidad, setRepuestoCantidad] = useState<number>(1);
   const [newServicioDesc, setNewServicioDesc] = useState('');
   const [newServicioPrecio, setNewServicioPrecio] = useState<string>('50');
 
+  const selectedRepuestoObj = useMemo(
+    () => repuestosDisponibles.find((r) => r.id === selectedProdId) || null,
+    [repuestosDisponibles, selectedProdId]
+  );
+
+  const filteredRepuestos = useMemo(() => {
+    const q = repuestoSearchQuery.trim().toLowerCase();
+    const list = !q || selectedRepuestoObj
+      ? repuestosDisponibles
+      : repuestosDisponibles.filter((p) => {
+          const nombre = (p.nombre || '').toLowerCase();
+          const codigo = (p.codigo || '').toLowerCase();
+          const marca = (p.marcaNombre || '').toLowerCase();
+          const categoria = (p.categoriaNombre || '').toLowerCase();
+          return nombre.includes(q) || codigo.includes(q) || marca.includes(q) || categoria.includes(q);
+        });
+
+    return [...list].sort((a, b) => {
+      const aInStock = a.stock > 0 ? 1 : 0;
+      const bInStock = b.stock > 0 ? 1 : 0;
+      if (aInStock !== bInStock) return bInStock - aInStock;
+      return (a.nombre || '').localeCompare(b.nombre || '');
+    });
+  }, [repuestosDisponibles, repuestoSearchQuery, selectedRepuestoObj]);
+
   useEffect(() => {
-    if (repuestosDisponibles.length > 0) {
-      const existe = repuestosDisponibles.some((r) => r.id === selectedProdId);
-      if (!existe) {
-        setSelectedProdId(repuestosDisponibles[0].id);
-      }
+    if (selectedProdId !== 0 && !repuestosDisponibles.some((r) => r.id === selectedProdId)) {
+      setSelectedProdId(0);
+      setRepuestoSearchQuery('');
     }
   }, [repuestosDisponibles, selectedProdId]);
+
+  const handleSelectRepuesto = (prod: Producto) => {
+    setSelectedProdId(prod.id);
+    setRepuestoSearchQuery(`[${prod.codigo}] ${prod.nombre}`);
+    setIsRepuestoDropdownOpen(false);
+  };
+
+  const renderRepuestoSearchInput = (compact = false) => (
+    <div className="relative flex-1 min-w-0">
+      <div className="relative flex items-center">
+        <Search
+          className={`absolute left-2.5 text-slate-400 pointer-events-none ${
+            compact ? 'w-3.5 h-3.5' : 'w-4 h-4'
+          }`}
+        />
+        <input
+          type="text"
+          value={repuestoSearchQuery}
+          disabled={repuestosDisponibles.length === 0}
+          placeholder={
+            repuestosDisponibles.length === 0
+              ? '⚠️ No hay repuestos ni insumos registrados en almacén'
+              : `Buscar entre ${repuestosDisponibles.length} repuestos por nombre, código o marca...`
+          }
+          onFocus={() => setIsRepuestoDropdownOpen(true)}
+          onBlur={() => setIsRepuestoDropdownOpen(false)}
+          onChange={(e) => {
+            setRepuestoSearchQuery(e.target.value);
+            if (selectedProdId !== 0) setSelectedProdId(0);
+            setIsRepuestoDropdownOpen(true);
+          }}
+          className={`w-full bg-white border rounded-lg font-medium focus:ring-2 focus:ring-blue-500 focus:outline-none transition-colors ${
+            selectedRepuestoObj
+              ? 'border-emerald-400 bg-emerald-50/30 text-slate-900'
+              : 'border-slate-300 text-slate-800'
+          } ${compact ? 'pl-8 pr-8 py-1.5 text-[11px]' : 'pl-9 pr-9 py-2 text-xs'}`}
+        />
+        {(repuestoSearchQuery || selectedProdId !== 0) && (
+          <button
+            type="button"
+            title="Limpiar búsqueda"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              setRepuestoSearchQuery('');
+              setSelectedProdId(0);
+              setIsRepuestoDropdownOpen(true);
+            }}
+            className="absolute right-2 p-0.5 text-slate-400 hover:text-slate-600 rounded cursor-pointer"
+          >
+            <X className={compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
+          </button>
+        )}
+      </div>
+
+      {selectedRepuestoObj && !isRepuestoDropdownOpen && (
+        <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-600">
+          <span className="font-mono font-bold text-[#00346F]">
+            S/ {selectedRepuestoObj.precioUnitario.toFixed(2)}
+          </span>
+          <span
+            className={`px-1.5 py-0.5 rounded font-bold text-[10px] ${
+              selectedRepuestoObj.stock > 0
+                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                : 'bg-red-50 text-red-700 border border-red-200'
+            }`}
+          >
+            Stock: {selectedRepuestoObj.stock}
+          </span>
+          {selectedRepuestoObj.marcaNombre && (
+            <span className="text-slate-400">• {selectedRepuestoObj.marcaNombre}</span>
+          )}
+        </div>
+      )}
+
+      {isRepuestoDropdownOpen && repuestosDisponibles.length > 0 && (
+        <div
+          onMouseDown={(e) => e.preventDefault()}
+          className="absolute z-40 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-xl overflow-hidden"
+        >
+          <div className="px-3 py-1.5 bg-slate-50 border-b border-slate-100 flex items-center justify-between text-[10px] text-slate-500 font-semibold">
+            <span>
+              Mostrando {filteredRepuestos.length} de {repuestosDisponibles.length} repuestos
+            </span>
+            <span>Con stock primero</span>
+          </div>
+          {filteredRepuestos.length === 0 ? (
+            <div className="p-4 text-center text-xs text-slate-400">
+              No se encontraron repuestos que coincidan con &ldquo;{repuestoSearchQuery}&rdquo;.
+            </div>
+          ) : (
+            <ul className="max-h-60 overflow-y-auto divide-y divide-slate-100">
+              {filteredRepuestos.map((p) => {
+                const isSelected = p.id === selectedProdId;
+                const hasStock = p.stock > 0;
+                return (
+                  <li key={p.id}>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectRepuesto(p)}
+                      className={`w-full text-left px-3 py-2 flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'bg-blue-50 text-[#00346F]'
+                          : 'hover:bg-slate-50 text-slate-800'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
+                            {p.codigo}
+                          </span>
+                          <span className="text-xs font-semibold truncate">{p.nombre}</span>
+                        </div>
+                        {(p.marcaNombre || p.categoriaNombre) && (
+                          <p className="text-[10px] text-slate-400 mt-0.5 truncate">
+                            {[p.marcaNombre, p.categoriaNombre].filter(Boolean).join(' • ')}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="font-mono text-xs font-bold text-slate-700">
+                          S/ {p.precioUnitario.toFixed(2)}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded font-bold text-[10px] whitespace-nowrap ${
+                            hasStock
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : 'bg-red-50 text-red-700 border border-red-200'
+                          }`}
+                        >
+                          Stock: {p.stock}
+                        </span>
+                      </div>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
+  );
 
 
 
@@ -955,7 +1125,10 @@ export const TechnicalWorkshopView: React.FC<TechnicalWorkshopViewProps> = ({
   const handleAddRepuesto = () => {
     if (!selectedOrder) return;
     const prod = productos.find((p) => p.id === Number(selectedProdId));
-    if (!prod) return;
+    if (!prod) {
+      onShowToast('Seleccione un repuesto', 'Busque y seleccione un repuesto de la lista antes de agregar.', 'warning');
+      return;
+    }
     if (prod.estado !== 'ACTIVO' || repuestoCantidad < 1 || repuestoCantidad > prod.stock) {
       onShowToast('Stock insuficiente', `Solo hay ${prod.stock} unidades disponibles de ${prod.nombre}.`, 'warning');
       return;
@@ -988,6 +1161,10 @@ export const TechnicalWorkshopView: React.FC<TechnicalWorkshopViewProps> = ({
     onSaveOrden(updatedOrder);
     onUpdateProductoStock(prod.id, -repuestoCantidad);
     syncPresupuestoDB(updatedOrder);
+    setSelectedProdId(0);
+    setRepuestoSearchQuery('');
+    setRepuestoCantidad(1);
+    setIsRepuestoDropdownOpen(false);
     onShowToast('Repuesto agregado', `${prod.nombre} x${repuestoCantidad}`, 'info');
   };
 
@@ -3002,38 +3179,25 @@ _Por favor responda a este mensaje con SÍ para comenzar o indíquenos si tiene 
                                 <label className="block text-[11px] font-bold text-slate-700">
                                   1. Repuestos de Almacén (Opcional)
                                 </label>
-                                <div className="flex flex-col sm:flex-row gap-1.5">
-                                  <select
-                                    value={selectedProdId}
-                                    onChange={(e) => setSelectedProdId(Number(e.target.value))}
-                                    disabled={repuestosDisponibles.length === 0}
-                                    className="flex-1 p-1.5 bg-white border border-slate-300 rounded-lg text-[11px]"
-                                  >
-                                    {repuestosDisponibles.length === 0 ? (
-                                      <option value={0} disabled>Sin repuestos en almacén</option>
-                                    ) : (
-                                      repuestosDisponibles.map((p) => (
-                                        <option key={p.id} value={p.id}>
-                                          [{p.codigo}] {p.nombre} - S/ {p.precioUnitario.toFixed(2)} (Stock: {p.stock})
-                                        </option>
-                                      ))
-                                    )}
-                                  </select>
-                                  <input
-                                    type="number"
-                                    min="1"
-                                    value={repuestoCantidad}
-                                    onChange={(e) => setRepuestoCantidad(parseInt(e.target.value) || 1)}
-                                    className="w-14 p-1.5 bg-white border border-slate-300 rounded-lg text-center font-bold text-[11px]"
-                                  />
-                                  <button
-                                    type="button"
-                                    onClick={handleAddRepuesto}
-                                    className="px-2.5 py-1.5 bg-[#00346F] hover:bg-[#004A99] text-white rounded-lg font-bold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                                  >
-                                    <Plus className="w-3 h-3" />
-                                    Repuesto
-                                  </button>
+                                <div className="flex flex-col sm:flex-row sm:items-start gap-1.5">
+                                  {renderRepuestoSearchInput(true)}
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    <input
+                                      type="number"
+                                      min="1"
+                                      value={repuestoCantidad}
+                                      onChange={(e) => setRepuestoCantidad(parseInt(e.target.value) || 1)}
+                                      className="w-14 p-1.5 bg-white border border-slate-300 rounded-lg text-center font-bold text-[11px]"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={handleAddRepuesto}
+                                      className="px-2.5 py-1.5 bg-[#00346F] hover:bg-[#004A99] text-white rounded-lg font-bold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                                    >
+                                      <Plus className="w-3 h-3" />
+                                      Repuesto
+                                    </button>
+                                  </div>
                                 </div>
                                 {selectedOrder.repuestos.length > 0 && (
                                   <div className="bg-white rounded-lg border border-slate-200 divide-y divide-slate-100">
@@ -3255,28 +3419,10 @@ _Por favor responda a este mensaje con SÍ para comenzar o indíquenos si tiene 
                     </div>
 
                     {!(currentUser.rol === 'TECNICO' && selectedOrder.estado === 'PRESUPUESTADO' && !isPresupuestoUnlocked) && (
-                      <div className="flex flex-col sm:flex-row gap-2">
-                        <select
-                          value={selectedProdId}
-                          onChange={(e) => setSelectedProdId(Number(e.target.value))}
-                          disabled={repuestosDisponibles.length === 0}
-                          className="flex-1 p-2 bg-white border border-slate-300 rounded-lg text-xs font-medium focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                        >
-                          {repuestosDisponibles.length === 0 ? (
-                            <option value={0} disabled>
-                              ⚠️ No hay repuestos ni insumos de taller registrados en almacén
-                            </option>
-                          ) : (
-                            repuestosDisponibles.map((p) => (
-                              <option key={p.id} value={p.id}>
-                                [{p.codigo}] {p.nombre} - S/ {p.precioUnitario.toFixed(2)} (Stock: {p.stock})
-                              </option>
-                            ))
-                          )}
-                        </select>
+                      <div className="flex flex-col sm:flex-row sm:items-start gap-2">
+                        {renderRepuestoSearchInput(false)}
 
-
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 shrink-0">
                           <input
                             type="number"
                             min="1"
