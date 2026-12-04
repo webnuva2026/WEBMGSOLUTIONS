@@ -92,7 +92,7 @@ initWorkshopBitacoraTable();
  * GET /api/taller/ordenes
  * Listado completo de órdenes de trabajo en taller con cliente, equipo, técnico y estado
  */
-export async function getOrdenes(req: Request, res: Response): Promise<void> {
+export async function getOrdenes(req: AuthenticatedRequest, res: Response): Promise<void> {
   try {
     const { estado, search, sucursal_id } = req.query;
 
@@ -149,8 +149,13 @@ export async function getOrdenes(req: Request, res: Response): Promise<void> {
     const params: any[] = [];
 
     if (sucursal_id && String(sucursal_id) !== 'TODOS' && !isNaN(Number(sucursal_id))) {
-      query += ' AND os.sucursal_id = ?';
-      params.push(Number(sucursal_id));
+      if (req.user?.rol === 'TECNICO' && req.user?.userId) {
+        query += ' AND (os.sucursal_id = ? OR os.usuario_tecnico_id = ?)';
+        params.push(Number(sucursal_id), req.user.userId);
+      } else {
+        query += ' AND os.sucursal_id = ?';
+        params.push(Number(sucursal_id));
+      }
     }
 
     if (estado && String(estado) !== 'TODOS') {

@@ -1198,7 +1198,11 @@ export function App() {
               onSaveOrden={handleSaveOrden}
               onSaveCliente={handleSaveCliente}
               onShowToast={showToast}
-              activeSucursalId={selectedSedeId}
+              activeSucursalId={
+                currentUser.rol === 'SUPERADMIN'
+                  ? selectedSedeId || currentUser.sucursalId || 1
+                  : currentUser.sucursalId || 1
+              }
             />
           )}
 
@@ -1256,7 +1260,11 @@ export function App() {
               onSaveCliente={handleSaveCliente}
               preselectedClientId={serviceClientId}
               onClearPreselectedClient={() => setServiceClientId(undefined)}
-              activeSucursalId={selectedSedeId}
+              activeSucursalId={
+                currentUser.rol === 'SUPERADMIN'
+                  ? selectedSedeId || currentUser.sucursalId || 1
+                  : currentUser.sucursalId || 1
+              }
             />
           )}
 
