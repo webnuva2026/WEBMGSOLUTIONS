@@ -224,14 +224,34 @@ export async function toggleMarcaEstado(req: Request, res: Response): Promise<vo
  * Lista todos los modelos, opcionalmente filtrados por ?marca_id=X
  * Incluye sus características técnicas asociadas (detalle_modelo)
  */
+let modeloRequiereSerieChecked = false;
+async function ensureModeloRequiereSerieColumn(): Promise<void> {
+  if (modeloRequiereSerieChecked) return;
+  try {
+    const [cols] = await pool.query<RowDataPacket[]>(
+      `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'modelos' AND COLUMN_NAME = 'requiere_serie'
+       LIMIT 1`
+    );
+    if (cols.length === 0) {
+      await pool.query('ALTER TABLE modelos ADD COLUMN requiere_serie TINYINT(1) NOT NULL DEFAULT 1');
+    }
+    modeloRequiereSerieChecked = true;
+  } catch (err) {
+    console.warn('No se pudo verificar modelos.requiere_serie:', err);
+  }
+}
+
 export async function getModelos(req: Request, res: Response): Promise<void> {
   try {
+    await ensureModeloRequiereSerieColumn();
     const marcaIdParam = req.query.marca_id ? Number(req.query.marca_id) : null;
     const searchParam = req.query.search ? String(req.query.search).trim() : null;
 
     let query = `
       SELECT mo.id, mo.marca_id AS marcaId, m.nombre AS marcaNombre,
-             mo.nombre, mo.descripcion, e.nombre AS estado, mo.estado_id AS estadoId,
+             mo.nombre, mo.descripcion, mo.requiere_serie AS requiereSerie,
+             e.nombre AS estado, mo.estado_id AS estadoId,
              mo.created_at AS createdAt
       FROM modelos mo
       INNER JOIN marcas m ON mo.marca_id = m.id
@@ -285,6 +305,7 @@ export async function getModelos(req: Request, res: Response): Promise<void> {
       marcaNombre: m.marcaNombre,
       nombre: m.nombre,
       descripcion: m.descripcion || '',
+      requiereSerie: m.requiereSerie === undefined ? true : Boolean(m.requiereSerie),
       estado: m.estado,
       estadoId: m.estadoId,
       createdAt: m.createdAt,
@@ -303,9 +324,10 @@ export async function getModelos(req: Request, res: Response): Promise<void> {
  * Crea un nuevo modelo vinculado a una marca y con sus características técnicas
  */
 export async function createModelo(req: Request, res: Response): Promise<void> {
+  await ensureModeloRequiereSerieColumn();
   const connection = await pool.getConnection();
   try {
-    const { marcaId, nombre, descripcion, caracteristicas } = req.body;
+    const { marcaId, nombre, descripcion, caracteristicas, requiereSerie = true } = req.body;
 
     if (!marcaId || isNaN(Number(marcaId))) {
       res.status(400).json({ success: false, message: 'La marca es obligatoria.' });
@@ -337,8 +359,8 @@ export async function createModelo(req: Request, res: Response): Promise<void> {
     await connection.beginTransaction();
 
     const [modeloResult] = await connection.query<ResultSetHeader>(
-      'INSERT INTO modelos (marca_id, nombre, descripcion, estado_id) VALUES (?, ?, ?, 1)',
-      [cleanMarcaId, cleanNombre, descripcion?.trim() || null]
+      'INSERT INTO modelos (marca_id, nombre, descripcion, requiere_serie, estado_id) VALUES (?, ?, ?, ?, 1)',
+      [cleanMarcaId, cleanNombre, descripcion?.trim() || null, Boolean(requiereSerie) ? 1 : 0]
     );
 
     const modeloId = modeloResult.insertId;
@@ -374,6 +396,7 @@ export async function createModelo(req: Request, res: Response): Promise<void> {
         marcaNombre,
         nombre: cleanNombre,
         descripcion: descripcion?.trim() || '',
+        requiereSerie: Boolean(requiereSerie),
         estado: 'ACTIVO',
         estadoId: 1,
         caracteristicas: insertedCaracteristicas,
@@ -393,10 +416,11 @@ export async function createModelo(req: Request, res: Response): Promise<void> {
  * Actualiza un modelo y sincroniza sus características técnicas
  */
 export async function updateModelo(req: Request, res: Response): Promise<void> {
+  await ensureModeloRequiereSerieColumn();
   const connection = await pool.getConnection();
   try {
     const modeloId = Number(req.params.id);
-    const { marcaId, nombre, descripcion, caracteristicas } = req.body;
+    const { marcaId, nombre, descripcion, caracteristicas, requiereSerie } = req.body;
 
     if (isNaN(modeloId)) {
       res.status(400).json({ success: false, message: 'ID de modelo inválido.' });
@@ -419,9 +443,17 @@ export async function updateModelo(req: Request, res: Response): Promise<void> {
     // Iniciar transacción
     await connection.beginTransaction();
 
+    const reqSerieVal = requiereSerie === undefined ? 1 : (Boolean(requiereSerie) ? 1 : 0);
+
     await connection.query(
-      'UPDATE modelos SET marca_id = ?, nombre = ?, descripcion = ? WHERE id = ?',
-      [cleanMarcaId, cleanNombre, descripcion?.trim() || null, modeloId]
+      'UPDATE modelos SET marca_id = ?, nombre = ?, descripcion = ?, requiere_serie = ? WHERE id = ?',
+      [cleanMarcaId, cleanNombre, descripcion?.trim() || null, reqSerieVal, modeloId]
+    );
+
+    // Sincronizar productos existentes asociados a este modelo para que la recepción respete el cambio inmediatamente
+    await connection.query(
+      'UPDATE productos SET requiere_serie = ? WHERE modelo_id = ?',
+      [reqSerieVal, modeloId]
     );
 
     // Obtener nombre de la marca
@@ -464,6 +496,7 @@ export async function updateModelo(req: Request, res: Response): Promise<void> {
         marcaNombre,
         nombre: cleanNombre,
         descripcion: descripcion?.trim() || '',
+        requiereSerie: Boolean(reqSerieVal),
         caracteristicas: insertedCaracteristicas,
       },
     });

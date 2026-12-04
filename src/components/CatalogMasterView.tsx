@@ -149,11 +149,13 @@ export const CatalogMasterView: React.FC<CatalogMasterViewProps> = ({
     marcaId: number | '';
     nombre: string;
     descripcion: string;
+    requiereSerie: boolean;
     caracteristicas: { atributo: string; valor: string }[];
   }>({
     marcaId: '',
     nombre: '',
     descripcion: '',
+    requiereSerie: true,
     caracteristicas: [],
   });
   const [savingModelo, setSavingModelo] = useState(false);
@@ -508,6 +510,7 @@ export const CatalogMasterView: React.FC<CatalogMasterViewProps> = ({
       marcaId: targetMarcaId,
       nombre: '',
       descripcion: '',
+      requiereSerie: tipoSpecs !== null,
       caracteristicas: getDefaultCaracteristicas(tipoSpecs),
     });
     setIsModeloModalOpen(true);
@@ -520,6 +523,7 @@ export const CatalogMasterView: React.FC<CatalogMasterViewProps> = ({
       marcaId: mod.marcaId,
       nombre: mod.nombre,
       descripcion: mod.descripcion || '',
+      requiereSerie: mod.requiereSerie !== undefined ? Boolean(mod.requiereSerie) : tipoSpecs !== null,
       caracteristicas: tipoSpecs
         ? mod.caracteristicas && mod.caracteristicas.length > 0
           ? mod.caracteristicas.map((c) => ({ atributo: c.atributo, valor: c.valor }))
@@ -565,6 +569,7 @@ export const CatalogMasterView: React.FC<CatalogMasterViewProps> = ({
         marcaId: Number(modeloForm.marcaId),
         nombre: modeloForm.nombre.trim(),
         descripcion: modeloForm.descripcion.trim(),
+        requiereSerie: modeloForm.requiereSerie,
         caracteristicas: allowsSpecs
           ? modeloForm.caracteristicas.filter((c) => c.atributo.trim() && c.valor.trim())
           : [],
@@ -1474,6 +1479,16 @@ export const CatalogMasterView: React.FC<CatalogMasterViewProps> = ({
 
                           <h4 className="text-sm font-black text-slate-900">{mod.nombre}</h4>
 
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[9px] font-bold border ${
+                              mod.requiereSerie !== false
+                                ? 'bg-blue-50 text-[#00346F] border-blue-200'
+                                : 'bg-amber-50 text-amber-800 border-amber-200'
+                            }`}
+                          >
+                            {mod.requiereSerie !== false ? 'Con Serie (S/N)' : 'Por Cantidad (Sin S/N)'}
+                          </span>
+
                           <button
                             onClick={() => handleToggleModelo(mod)}
                             className={`px-2 py-0.5 rounded-full text-[9px] font-bold cursor-pointer transition-transform hover:scale-105 ${
@@ -1845,6 +1860,7 @@ export const CatalogMasterView: React.FC<CatalogMasterViewProps> = ({
                         return {
                           ...prev,
                           marcaId: newMarcaId,
+                          ...(!editingModelo ? { requiereSerie: newTipo !== null } : {}),
                           caracteristicas: !newTipo
                             ? []
                             : allBlank
@@ -1896,6 +1912,24 @@ export const CatalogMasterView: React.FC<CatalogMasterViewProps> = ({
                   className="w-full p-2 bg-slate-50 border border-slate-300 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-[#00346F]"
                 />
               </div>
+
+              {/* Control de Número de Serie (S/N) en Almacén */}
+              <label className="flex items-start gap-2.5 p-3 bg-slate-50 rounded-xl border border-slate-200 hover:border-blue-300 cursor-pointer transition-colors">
+                <input
+                  type="checkbox"
+                  checked={modeloForm.requiereSerie}
+                  onChange={(e) => setModeloForm({ ...modeloForm, requiereSerie: e.target.checked })}
+                  className="mt-0.5 rounded text-[#00346F] focus:ring-[#00346F]"
+                />
+                <div>
+                  <span className="font-bold text-slate-800 text-xs block">
+                    Requiere Número de Serie (S/N) individual en Almacén
+                  </span>
+                  <span className="text-[10px] text-slate-500 block leading-tight mt-0.5">
+                    Déjalo marcado para equipos o piezas con serie única (laptops, impresoras, monitores, SSD, pantallas). Desmárcalo para consumibles o repuestos por cantidad (pastas térmicas, almohadillas, rodillos, tintas).
+                  </span>
+                </div>
+              </label>
 
               {/* Ficha técnica: solo para Laptops, Impresoras y Monitores */}
               {mostrarSpecsModelo && (

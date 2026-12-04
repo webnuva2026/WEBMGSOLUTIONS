@@ -778,9 +778,12 @@ export async function recepcionarCompra(req: AuthenticatedRequest, res: Response
       return;
     }
 
-    // Validar series requeridas y formato estricto SOLO de los productos conformes antes de alterar el stock
+    // Validar series requeridas y formato estricto SOLO de los productos conformes que requieren serie
     const blockedSeries = new Set(['123456', '1234567', '12345678', '012345', 'SINSERIE', 'NOAPLICA', 'TEST123', 'PRUEBA1', 'SERIE123']);
     for (const it of itemsARecibir) {
+      const necesitaSerie = Boolean(it.requiereSerie) && Number(it.requiereSerie) !== 0;
+      if (!necesitaSerie) continue;
+
       const providedSeries: string[] = Array.isArray(seriesPorProducto[it.productoId])
         ? seriesPorProducto[it.productoId].map((s: string) => String(s).trim().toUpperCase()).filter(Boolean)
         : [];
@@ -842,7 +845,14 @@ export async function recepcionarCompra(req: AuthenticatedRequest, res: Response
       // 2. Actualizar precio de costo, precio de venta comercial y visibilidad en almacén/POS
       const ventaConfirmada = Number(preciosVentaPorProducto[prodId]) || 0;
       const destinoConfirmado = destinosPorProducto[prodId] || destinoProd;
-      const mostrarEnPos = mostrarEnPosPorProducto[prodId] !== undefined ? (mostrarEnPosPorProducto[prodId] ? 1 : 0) : 1;
+      const mostrarEnPos =
+        mostrarEnPosPorProducto[prodId] !== undefined
+          ? mostrarEnPosPorProducto[prodId]
+            ? 1
+            : 0
+          : destinoConfirmado === 'SERVICIO_TALLER'
+          ? 0
+          : 1;
 
       const prodUpdates: string[] = ['updated_at = NOW()'];
       const prodParams: any[] = [];

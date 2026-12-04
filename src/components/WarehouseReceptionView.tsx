@@ -287,8 +287,15 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
       return;
     }
 
-    // Validar series únicamente de los productos marcados como conformes
+    const itemRequiereSerie = (it: { productoId: number; requiereSerie?: boolean }) => {
+      const prod = productos.find((p) => p.id === it.productoId);
+      if (prod && prod.requiereSerie !== undefined) return Boolean(prod.requiereSerie);
+      return it.requiereSerie !== false;
+    };
+
+    // Validar series únicamente de los productos marcados como conformes que requieren serie
     for (const it of conformedItems) {
+      if (!itemRequiereSerie(it)) continue;
       const list = seriesMap[it.productoId] || [];
       if (list.length < it.cantidad) {
         onShowToast(
@@ -746,8 +753,13 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
 
                 {verifyingCompra.items.map((it) => {
                   const isConforme = Boolean(productosConformesMap[it.productoId]);
+                  const prodInfo = productos.find((p) => p.id === it.productoId);
+                  const reqSerie =
+                    prodInfo && prodInfo.requiereSerie !== undefined
+                      ? Boolean(prodInfo.requiereSerie)
+                      : it.requiereSerie !== false;
                   const list = seriesMap[it.productoId] || [];
-                  const complete = isConforme && list.length >= it.cantidad;
+                  const complete = isConforme && (!reqSerie || list.length >= it.cantidad);
                   return (
                     <div
                       key={it.productoId}
@@ -804,16 +816,28 @@ export const WarehouseReceptionView: React.FC<WarehouseReceptionViewProps> = ({
                               className={`text-[10px] font-bold mt-1 ${complete ? 'text-emerald-700' : 'text-amber-700'
                                 }`}
                             >
-                              Series: {list.length} / {it.cantidad}
+                              {reqSerie ? `Series: ${list.length} / ${it.cantidad}` : '✓ Por cantidad (Sin S/N)'}
                             </p>
                           )}
                         </div>
                       </div>
 
-                      {/* Bloque de números de serie: aparece recién al marcar "Producto conforme" */}
+                      {/* Bloque de números de serie: solo para productos con requiereSerie=true */}
                       {!isConforme ? (
                         <div className="rounded-lg border border-dashed border-slate-300 bg-white/70 px-3 py-2 text-[11px] text-slate-500 italic">
-                          Marca la casilla <strong>Producto conforme</strong> cuando verifiques físicamente este ítem para registrar sus números de serie.
+                          {reqSerie ? (
+                            <>
+                              Marca la casilla <strong>Producto conforme</strong> cuando verifiques físicamente este ítem para registrar sus números de serie.
+                            </>
+                          ) : (
+                            <>
+                              Marca la casilla <strong>Producto conforme</strong> cuando verifiques físicamente las {it.cantidad} unidades recibidas.
+                            </>
+                          )}
+                        </div>
+                      ) : !reqSerie ? (
+                        <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-[11px] text-emerald-800 font-semibold">
+                          📦 Control por cantidad (+{it.cantidad} un.) — Este producto no requiere número de serie individual.
                         </div>
                       ) : (
                         <>

@@ -403,6 +403,58 @@ export async function seedSuperAdmin(): Promise<void> {
         console.warn('⚠️ Error al configurar jerarquía categoria_padre_id:', hierErr);
       }
 
+      // Migración puntual: columna modelos.requiere_serie y ajuste de consumibles sin serie (Pasta Térmica, Almohadillas, Rodillo, Tintas)
+      try {
+        const [reqSerieCol] = await pool.query<RowDataPacket[]>(
+          `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+           WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'modelos' AND COLUMN_NAME = 'requiere_serie'
+           LIMIT 1`
+        );
+        if (reqSerieCol.length === 0) {
+          await pool.query(
+            'ALTER TABLE modelos ADD COLUMN requiere_serie TINYINT(1) NOT NULL DEFAULT 1'
+          );
+          console.log('✅ Columna requiere_serie agregada a modelos.');
+        }
+
+        const SERIE_KEY = 'modelos_requiere_serie_consumibles_2026_12';
+        await pool.query(`
+          CREATE TABLE IF NOT EXISTS _catalog_seeds (
+            seed_key VARCHAR(100) PRIMARY KEY,
+            applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+          )
+        `);
+        const [serieDone] = await pool.query<RowDataPacket[]>(
+          'SELECT seed_key FROM _catalog_seeds WHERE seed_key = ? LIMIT 1',
+          [SERIE_KEY]
+        );
+        if (serieDone.length === 0) {
+          await pool.query(`
+            UPDATE modelos mo
+            INNER JOIN marcas m ON mo.marca_id = m.id
+            INNER JOIN categorias c ON m.categoria_id = c.id
+            SET mo.requiere_serie = 0
+            WHERE UPPER(c.nombre) LIKE '%PASTA%'
+               OR UPPER(c.nombre) LIKE '%ALMOHADILLA%'
+               OR UPPER(c.nombre) LIKE '%RODILLO%'
+               OR UPPER(c.nombre) LIKE '%TINTA%'
+          `);
+          await pool.query(`
+            UPDATE productos p
+            INNER JOIN categorias c ON p.categoria_id = c.id
+            SET p.requiere_serie = 0
+            WHERE UPPER(c.nombre) LIKE '%PASTA%'
+               OR UPPER(c.nombre) LIKE '%ALMOHADILLA%'
+               OR UPPER(c.nombre) LIKE '%RODILLO%'
+               OR UPPER(c.nombre) LIKE '%TINTA%'
+          `);
+          await pool.query('INSERT IGNORE INTO _catalog_seeds (seed_key) VALUES (?)', [SERIE_KEY]);
+          console.log('✅ Consumibles (Pasta Térmica, Almohadillas, Rodillo, Tintas) configurados sin número de serie obligatorio.');
+        }
+      } catch (serieErr) {
+        console.warn('⚠️ Error al configurar modelos.requiere_serie:', serieErr);
+      }
+
       console.log(`✅ Super Administrador activo confirmado: ${owner.email} (ID ${owner.id}). Contraseña y 2FA preservados.`);
       return;
     }

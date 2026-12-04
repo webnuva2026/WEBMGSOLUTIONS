@@ -20,6 +20,7 @@ export interface CreateModeloData {
   marcaId: number;
   nombre: string;
   descripcion?: string;
+  requiereSerie?: boolean;
   caracteristicas?: { atributo: string; valor: string }[];
 }
 

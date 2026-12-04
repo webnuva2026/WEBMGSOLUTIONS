@@ -385,6 +385,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
     setIsCreatingFromCatalog(true);
     try {
       const nombre = `${marca.nombre} ${catModeloSel.nombre}`.trim();
+      const modeloRequiereSerie = catModeloSel.requiereSerie !== false;
       const res = await warehouseService.createProducto({
         nombre,
         descripcion: catModeloSel.descripcion || '',
@@ -393,7 +394,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
         modeloId: catModeloSel.id,
         precioVenta: venta,
         precioCosto: costo,
-        requiereSerie: true,
+        requiereSerie: modeloRequiereSerie,
         tipoDestino: catDestino,
         disponibleVenta: catDestino !== 'SERVICIO_TALLER',
         stockInicial: 0,
@@ -412,7 +413,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
         cantidad: qty,
         precioCostoUnitario: costo,
         subtotal: qty * costo,
-        requiereSerie: true,
+        requiereSerie: modeloRequiereSerie,
         series: [],
       };
       setCartItems((prev) => [...prev, newItem]);

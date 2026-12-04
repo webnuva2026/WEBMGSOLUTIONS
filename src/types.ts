@@ -208,6 +208,7 @@ export interface Categoria {
   id: number;
   nombre: string;
   descripcion?: string;
+  requiereSerie?: boolean;
   estado: EstadoRegistro;
   estadoId?: number;
   esEquipoTaller?: boolean;
@@ -244,6 +245,7 @@ export interface Modelo {
   marcaNombre?: string;
   nombre: string;
   descripcion?: string;
+  requiereSerie?: boolean;
   estado: EstadoRegistro;
   estadoId?: number;
   createdAt?: string;
