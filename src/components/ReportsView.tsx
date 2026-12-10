@@ -316,6 +316,320 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     }
   };
 
+  // Generar vista PDF corporativa limpia mediante iframe dedicado (evita bloqueo de popups y CSS global)
+  const handlePrintPdf = () => {
+    if (!data) return;
+
+    const esc = (v: unknown) =>
+      String(v ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
+    const money = (n: number) =>
+      `S/ ${(Number(n) || 0).toLocaleString('es-PE', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })}`;
+
+    const generadoEn = formatDateTime(new Date().toISOString());
+
+    const html = `<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <title>Reporte Gerencial MG Solutions (${esc(fechaInicio)} al ${esc(fechaFin)})</title>
+  <style>
+    @page { size: A4 landscape; margin: 10mm; }
+    * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+    body { font-family: 'Segoe UI', Arial, sans-serif; color: #0f172a; margin: 0; padding: 0; font-size: 10px; background: #fff; }
+    .header { background: #00346F; color: #fff; padding: 14px 18px; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+    .header h1 { margin: 0; font-size: 16px; letter-spacing: 0.3px; }
+    .header p { margin: 3px 0 0; font-size: 10px; color: #dbeafe; }
+    .header-right { text-align: right; font-size: 10px; line-height: 1.45; }
+    .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
+    .kpi { border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 12px; background: #f8fafc; }
+    .kpi-label { font-size: 9px; text-transform: uppercase; font-weight: 700; color: #64748b; letter-spacing: 0.5px; }
+    .kpi-val { font-size: 16px; font-weight: 800; color: #00346F; margin: 4px 0 2px; font-family: Consolas, monospace; }
+    .kpi-sub { font-size: 9px; color: #475569; }
+    .section { margin-bottom: 14px; page-break-inside: avoid; }
+    .section-title { font-size: 11px; font-weight: 800; color: #00346F; text-transform: uppercase; border-left: 4px solid #00346F; padding-left: 8px; margin: 0 0 6px; }
+    table { width: 100%; border-collapse: collapse; font-size: 9.5px; }
+    th { background: #0d469b; color: #fff; font-weight: 700; text-align: left; padding: 6px 7px; border: 1px solid #00346F; }
+    td { padding: 5px 7px; border: 1px solid #e2e8f0; vertical-align: top; }
+    tbody tr:nth-child(even) { background: #f8fafc; }
+    .num { text-align: right; font-family: Consolas, monospace; font-weight: 700; }
+    .ctr { text-align: center; }
+    .badge-ok { display: inline-block; padding: 2px 6px; border-radius: 99px; background: #dcfce7; color: #166534; font-weight: 700; font-size: 8.5px; }
+    .badge-warn { display: inline-block; padding: 2px 6px; border-radius: 99px; background: #fef3c7; color: #92400e; font-weight: 700; font-size: 8.5px; }
+    .badge-err { display: inline-block; padding: 2px 6px; border-radius: 99px; background: #fee2e2; color: #991b1b; font-weight: 700; font-size: 8.5px; }
+    .empty { padding: 8px 10px; border: 1px dashed #cbd5e1; border-radius: 6px; color: #64748b; font-style: italic; }
+    .footer { margin-top: 14px; border-top: 1px solid #cbd5e1; padding-top: 6px; display: flex; justify-content: space-between; font-size: 8.5px; color: #64748b; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <h1>MG SOLUTIONS GROUP S.A.C. — REPORTE GERENCIAL</h1>
+      <p>Sede: ${esc(sedeNombreActual)} • Consolidado de Ventas, Préstamos, Proveedores y Repuestos Técnicos</p>
+    </div>
+    <div class="header-right">
+      <div><strong>Período:</strong> ${esc(fechaInicio)} al ${esc(fechaFin)}</div>
+      <div><strong>Generado por:</strong> ${esc(currentUser.nombreCompleto)}</div>
+      <div><strong>Fecha de emisión:</strong> ${esc(generadoEn)}</div>
+    </div>
+  </div>
+
+  <div class="kpis">
+    <div class="kpi">
+      <div class="kpi-label">Ventas del Período</div>
+      <div class="kpi-val">${esc(money(kpis?.totalVendido || 0))}</div>
+      <div class="kpi-sub">${kpis?.cantidadVentas || 0} comprobantes • Prom: ${esc(money(kpis?.ticketPromedio || 0))}</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Préstamos & Traslados</div>
+      <div class="kpi-val">${kpis?.totalMovimientos || 0}</div>
+      <div class="kpi-sub">${kpis?.totalPrestamos || 0} préstamos • ${kpis?.totalTraslados || 0} traslados (${kpis?.movimientosPendientes || 0} activos)</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Pedidos a Proveedores</div>
+      <div class="kpi-val">${esc(money(kpis?.totalPedidosMonto || 0))}</div>
+      <div class="kpi-sub">${kpis?.pedidosLlegados || 0}/${kpis?.totalPedidos || 0} llegaron • ${kpis?.pedidosPendientes || 0} pendientes</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Repuestos por Técnicos</div>
+      <div class="kpi-val">${kpis?.unidadesRepuestosDescontadas || 0} und.</div>
+      <div class="kpi-sub">${kpis?.totalRepuestosTecnicos || 0} retiros • Valor: ${esc(money(kpis?.montoRepuestosTecnicos || 0))}</div>
+    </div>
+  </div>
+
+  <div class="section">
+    <h2 class="section-title">1. Resumen Comparativo por Sede</h2>
+    ${
+      comparativaSedes.length === 0
+        ? '<div class="empty">Sin datos de sedes para este período.</div>'
+        : `<table>
+            <thead>
+              <tr>
+                <th>Sede</th>
+                <th class="num">Ventas (#)</th>
+                <th class="num">Total Vendido</th>
+                <th class="ctr">Préstamos (Env/Rec)</th>
+                <th class="ctr">Pedidos Llegaron</th>
+                <th class="ctr">Pedidos Pend.</th>
+                <th class="num">Monto Pedidos</th>
+                <th class="ctr">Repuestos Téc.</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${comparativaSedes
+                .map(
+                  (s) => `<tr>
+                    <td><strong>${esc(s.sucursalNombre)}</strong></td>
+                    <td class="num">${s.ventasCantidad}</td>
+                    <td class="num">${esc(money(s.ventasTotal))}</td>
+                    <td class="ctr">${s.prestamosEnviados} ↑ / ${s.prestamosRecibidos} ↓</td>
+                    <td class="ctr">${s.pedidosLlegadosCantidad}</td>
+                    <td class="ctr">${s.pedidosPendientesCantidad}</td>
+                    <td class="num">${esc(money(s.pedidosMontoTotal))}</td>
+                    <td class="ctr">${s.repuestosRetiradosUnidades || 0} und.</td>
+                  </tr>`
+                )
+                .join('')}
+            </tbody>
+          </table>`
+    }
+  </div>
+
+  <div class="section">
+    <h2 class="section-title">2. Ventas Emitidas (${ventasDetalle.length})</h2>
+    ${
+      ventasDetalle.length === 0
+        ? '<div class="empty">No se registraron ventas en este período.</div>'
+        : `<table>
+            <thead>
+              <tr>
+                <th>Comprobante</th>
+                <th>Fecha/Hora</th>
+                <th>Sede</th>
+                <th>Cliente</th>
+                <th>Vendedor</th>
+                <th>Método Pago</th>
+                <th class="num">Total</th>
+                <th class="ctr">Estado</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${ventasDetalle
+                .map(
+                  (v) => `<tr>
+                    <td><strong>${esc(v.codigoComprobante)}</strong></td>
+                    <td>${esc(formatDateTime(v.fechaVenta))}</td>
+                    <td>${esc(v.sucursalNombre)}</td>
+                    <td>${esc(v.clienteNombre)}</td>
+                    <td>${esc(v.vendedorNombre)}</td>
+                    <td>${esc(v.metodoPago)}</td>
+                    <td class="num">${esc(money(v.total))}</td>
+                    <td class="ctr"><span class="${v.estado === 'ANULADO' ? 'badge-err' : 'badge-ok'}">${esc(v.estado)}</span></td>
+                  </tr>`
+                )
+                .join('')}
+            </tbody>
+          </table>`
+    }
+  </div>
+
+  <div class="section">
+    <h2 class="section-title">3. Préstamos y Traslados entre Sedes (${movimientosDetalle.length})</h2>
+    ${
+      movimientosDetalle.length === 0
+        ? '<div class="empty">No se registraron préstamos ni traslados en este período.</div>'
+        : `<table>
+            <thead>
+              <tr>
+                <th>Código / Tipo</th>
+                <th>Fecha</th>
+                <th>Producto</th>
+                <th class="ctr">Cant.</th>
+                <th>Origen → Destino</th>
+                <th>Solicitó / Aprobó</th>
+                <th class="ctr">Estado</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${movimientosDetalle
+                .map(
+                  (m) => `<tr>
+                    <td><strong>${esc(m.codigo)}</strong> (${esc(m.tipo)})</td>
+                    <td>${esc(formatDateTime(m.fechaSolicitud))}</td>
+                    <td>${esc(m.productoNombre)}</td>
+                    <td class="ctr"><strong>${m.cantidad}</strong></td>
+                    <td>${esc(m.sedeOrigenNombre)} → <strong>${esc(m.sedeDestinoNombre)}</strong></td>
+                    <td>${esc(m.solicitadoPor)}${m.aprobadoPor !== '-' ? ` / ${esc(m.aprobadoPor)}` : ''}</td>
+                    <td class="ctr"><span class="badge-ok">${esc(m.estadoNombre)}</span></td>
+                  </tr>`
+                )
+                .join('')}
+            </tbody>
+          </table>`
+    }
+  </div>
+
+  <div class="section">
+    <h2 class="section-title">4. Pedidos a Proveedores — Solicitados vs Llegados (${pedidosDetalle.length})</h2>
+    ${
+      pedidosDetalle.length === 0
+        ? '<div class="empty">No se registraron pedidos a proveedores en este período.</div>'
+        : `<table>
+            <thead>
+              <tr>
+                <th>Orden</th>
+                <th>Fecha</th>
+                <th>Sede Destino</th>
+                <th>Proveedor</th>
+                <th>Guía / Factura</th>
+                <th>Productos Pedidos</th>
+                <th class="num">Total</th>
+                <th class="ctr">Llegada</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${pedidosDetalle
+                .map(
+                  (p) => `<tr>
+                    <td><strong>${esc(p.codigo)}</strong></td>
+                    <td>${esc(formatDateTime(p.fechaCompra))}</td>
+                    <td>${esc(p.sucursalNombre)}</td>
+                    <td>${esc(p.proveedorRazonSocial)}</td>
+                    <td>${esc(p.guiaRemision || '-')} / ${esc(p.facturaProveedor || '-')}</td>
+                    <td>${esc(p.items.map((it) => `${it.cantidad}x ${it.nombre}`).join(', '))}</td>
+                    <td class="num">${esc(money(p.total))}</td>
+                    <td class="ctr"><span class="${p.estadoFlujo === 'ANULADO' ? 'badge-err' : p.llego ? 'badge-ok' : 'badge-warn'}">${esc(p.estadoEtiqueta)}</span></td>
+                  </tr>`
+                )
+                .join('')}
+            </tbody>
+          </table>`
+    }
+  </div>
+
+  <div class="section">
+    <h2 class="section-title">5. Control de Repuestos Retirados por Técnicos (${repuestosDetalle.length})</h2>
+    ${
+      repuestosDetalle.length === 0
+        ? '<div class="empty">No se registraron retiros de repuestos por técnicos en este período.</div>'
+        : `<table>
+            <thead>
+              <tr>
+                <th>Fecha/Hora</th>
+                <th>Técnico Responsable</th>
+                <th>Sede</th>
+                <th>Orden (OT)</th>
+                <th>Equipo / Cliente</th>
+                <th>Repuesto</th>
+                <th class="ctr">Cant.</th>
+                <th class="num">Total</th>
+                <th class="ctr">Estado Stock</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${repuestosDetalle
+                .map(
+                  (r) => `<tr>
+                    <td>${esc(formatDateTime(r.fechaRegistro))}</td>
+                    <td><strong>${esc(r.tecnicoNombre)}</strong></td>
+                    <td>${esc(r.sucursalNombre)}</td>
+                    <td><strong>${esc(r.ordenCodigo)}</strong></td>
+                    <td>${esc(r.equipoNombre)} (${esc(r.clienteNombre)})</td>
+                    <td>${esc(r.descripcion)}</td>
+                    <td class="ctr"><strong>${r.cantidad}</strong></td>
+                    <td class="num">${esc(money(r.total))}</td>
+                    <td class="ctr"><span class="${r.descontadoStock ? 'badge-ok' : 'badge-warn'}">${r.descontadoStock ? 'Descontado' : 'En Presupuesto'}</span></td>
+                  </tr>`
+                )
+                .join('')}
+            </tbody>
+          </table>`
+    }
+  </div>
+
+  <div class="footer">
+    <span>MG Solutions ERP — Documento gerencial generado automáticamente</span>
+    <span>${esc(sedeNombreActual)} • ${esc(fechaInicio)} al ${esc(fechaFin)}</span>
+  </div>
+</body>
+</html>`;
+
+    const iframe = document.createElement('iframe');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    document.body.appendChild(iframe);
+
+    const doc = iframe.contentWindow?.document;
+    if (!doc) {
+      document.body.removeChild(iframe);
+      return;
+    }
+    doc.open();
+    doc.write(html);
+    doc.close();
+
+    setTimeout(() => {
+      iframe.contentWindow?.focus();
+      iframe.contentWindow?.print();
+      setTimeout(() => {
+        if (document.body.contains(iframe)) {
+          document.body.removeChild(iframe);
+        }
+      }, 1500);
+    }, 250);
+  };
+
   const getPedidoBadge = (estado: string) => {
     switch (estado) {
       case 'INGRESADO_STOCK':
@@ -399,7 +713,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => window.print()}
+              onClick={handlePrintPdf}
               disabled={loading || !data}
               className="px-4 py-2 rounded-xl bg-[#00346F] hover:bg-[#004A99] disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer transition-colors"
             >
