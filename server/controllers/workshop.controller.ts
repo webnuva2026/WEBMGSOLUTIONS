@@ -82,6 +82,26 @@ async function initWorkshopBitacoraTable(): Promise<void> {
         console.warn(`No se pudo asegurar columna ${col.name} en ordenes_servicio:`, colErr);
       }
     }
+
+    // Asegurar columnas de trazabilidad en orden_repuestos (quién jaló el repuesto y cuándo)
+    const repColsToEnsure: { name: string; ddl: string }[] = [
+      { name: 'solicitado_por_id', ddl: 'ADD COLUMN solicitado_por_id INT NULL' },
+      { name: 'fecha_registro', ddl: 'ADD COLUMN fecha_registro DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP' },
+    ];
+    for (const col of repColsToEnsure) {
+      try {
+        const [exists] = await pool.query<RowDataPacket[]>(
+          `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+           WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'orden_repuestos' AND COLUMN_NAME = ?`,
+          [col.name]
+        );
+        if (exists.length === 0) {
+          await pool.query(`ALTER TABLE orden_repuestos ${col.ddl}`);
+        }
+      } catch (colErr) {
+        console.warn(`No se pudo asegurar columna ${col.name} en orden_repuestos:`, colErr);
+      }
+    }
   } catch (err) {
     console.warn('initWorkshopBitacoraTable fallback:', err);
   }
@@ -244,8 +264,8 @@ export async function getOrdenes(req: AuthenticatedRequest, res: Response): Prom
     const ordenes = rows.map((r) => {
       const accesoriosArr = r.accesorios
         ? (typeof r.accesorios === 'string' && r.accesorios.includes(',')
-            ? r.accesorios.split(',').map((a: string) => a.trim())
-            : [r.accesorios])
+          ? r.accesorios.split(',').map((a: string) => a.trim())
+          : [r.accesorios])
         : ['Solo equipo'];
 
       const repuestos = repuestosMap.get(r.id) || [];
@@ -628,17 +648,26 @@ export async function savePresupuestoOrden(req: AuthenticatedRequest, res: Respo
       }
     }
 
-    // Reemplazar repuestos
+    // Reemplazar repuestos (registrando quién los solicitó y fecha/hora exacta)
+    const solicitanteId = req.user?.userId || null;
     await connection.query('DELETE FROM orden_repuestos WHERE orden_id = ?', [ordenId]);
     for (const r of repuestos) {
       const cant = Number(r.cantidad) || 1;
       const pu = Number(r.precioUnitario) || 0;
       const tot = Number(r.total) || (cant * pu);
-      await connection.query(
-        `INSERT INTO orden_repuestos (orden_id, producto_id, codigo, descripcion, cantidad, precio_unitario, total, descontado_stock)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 0)`,
-        [ordenId, r.productoId || null, r.codigo || null, r.descripcion, cant, pu, tot]
-      );
+      try {
+        await connection.query(
+          `INSERT INTO orden_repuestos (orden_id, producto_id, codigo, descripcion, cantidad, precio_unitario, total, descontado_stock, solicitado_por_id, fecha_registro)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, NOW())`,
+          [ordenId, r.productoId || null, r.codigo || null, r.descripcion, cant, pu, tot, solicitanteId]
+        );
+      } catch {
+        await connection.query(
+          `INSERT INTO orden_repuestos (orden_id, producto_id, codigo, descripcion, cantidad, precio_unitario, total, descontado_stock)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 0)`,
+          [ordenId, r.productoId || null, r.codigo || null, r.descripcion, cant, pu, tot]
+        );
+      }
     }
 
     // Reemplazar mano de obra
@@ -677,7 +706,7 @@ export async function savePresupuestoOrden(req: AuthenticatedRequest, res: Respo
       const descRep = repuestos.map((r: any) => `${r.descripcion} (S/ ${Number(r.total || 0).toFixed(2)})`).join(', ') || 'Sin repuestos de almacén';
       const descServ = serviciosManoObra.map((s: any) => `${s.descripcion} (S/ ${Number(s.precio || 0).toFixed(2)})`).join(', ') || 'Revisión técnica';
       const defaultDesc = `Costos calculados: Total S/ ${finalCosto.toFixed(2)} (Repuestos: ${descRep} | Servicios: ${descServ}). Esperando confirmación del cliente.`;
-      
+
       const bitacoraTitulo = String(titulo || '📋 Presupuesto Elaborado para Aprobación').trim();
       const bitacoraDesc = String(comentario || observaciones || defaultDesc).trim();
 
@@ -1003,8 +1032,8 @@ export async function getTrackingPublico(req: Request, res: Response): Promise<v
 
     const accesoriosArr = r.accesorios
       ? (typeof r.accesorios === 'string' && r.accesorios.includes(',')
-          ? r.accesorios.split(',').map((a: string) => a.trim())
-          : [r.accesorios])
+        ? r.accesorios.split(',').map((a: string) => a.trim())
+        : [r.accesorios])
       : ['Solo equipo'];
 
     const estadoKey = (ESTADO_INV_MAP[r.estadoOrdenId] || 'RECEPCIONADO') as any;

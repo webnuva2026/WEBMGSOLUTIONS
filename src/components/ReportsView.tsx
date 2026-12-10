@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
   Building2,
@@ -8,19 +8,18 @@ import {
   ChevronUp,
   Clock,
   CreditCard,
-  Download,
   FileSpreadsheet,
   Loader2,
   Package,
   Printer,
   Receipt,
-  RefreshCw,
   Search,
   TrendingUp,
   Truck,
   ArrowLeftRight,
-  AlertCircle,
   XCircle,
+  Wrench,
+  UserCheck,
 } from 'lucide-react';
 import { Sucursal, Usuario } from '../types';
 import {
@@ -36,7 +35,7 @@ interface ReportsViewProps {
 }
 
 type DatePreset = 'HOY' | 'AYER' | '7DIAS' | 'MES' | 'CUSTOM';
-type ReportTab = 'resumen' | 'ventas' | 'prestamos' | 'pedidos';
+type ReportTab = 'resumen' | 'ventas' | 'prestamos' | 'pedidos' | 'repuestos';
 
 const formatLimaIso = (date: Date): string => {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -87,13 +86,13 @@ const formatDateTime = (raw?: string | null) => {
   }
 };
 
-const escapeCsv = (val: unknown) => {
-  const str = String(val ?? '').replace(/\r?\n/g, ' ');
-  if (str.includes(',') || str.includes('"') || str.includes(';')) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
-};
+const formatHourMinute = (date: Date) =>
+  date.toLocaleTimeString('es-PE', {
+    timeZone: 'America/Lima',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
 
 export const ReportsView: React.FC<ReportsViewProps> = ({
   currentUser,
@@ -113,6 +112,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
   const [activeTab, setActiveTab] = useState<ReportTab>('resumen');
   const [loading, setLoading] = useState<boolean>(true);
+  const [isExportingExcel, setIsExportingExcel] = useState<boolean>(false);
+  const [lastUpdatedLabel, setLastUpdatedLabel] = useState<string>(() => formatHourMinute(new Date()));
   const [data, setData] = useState<ReporteResumenResponse | null>(null);
 
   // Filtros locales por pestaña
@@ -122,6 +123,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const [pedidoEstadoFilter, setPedidoEstadoFilter] = useState<'TODOS' | 'LLEGO' | 'PENDIENTE' | 'ANULADO'>('TODOS');
   const [pedidoSearch, setPedidoSearch] = useState('');
   const [expandedPedidoId, setExpandedPedidoId] = useState<number | null>(null);
+  const [repTecnicoFilter, setRepTecnicoFilter] = useState<string>('TODOS');
+  const [repStockFilter, setRepStockFilter] = useState<'TODOS' | 'DESCONTADO' | 'RESERVADO'>('TODOS');
+  const [repSearch, setRepSearch] = useState('');
 
   // Sincronizar con selector global de sede si cambia
   useEffect(() => {
@@ -151,27 +155,56 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     }
   };
 
-  const fetchReporte = async () => {
-    setLoading(true);
-    try {
-      const res = await reportService.getResumen({
-        fechaInicio,
-        fechaFin,
-        sucursalId: isSuperAdmin ? sedeFilter : currentUser.sucursalId || 1,
-      });
-      if (res.success) {
-        setData(res);
-      } else {
-        onShowToast?.('Error en reportes', res.message || 'No se pudo cargar el reporte.', 'error');
+  const fetchReporte = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      try {
+        const res = await reportService.getResumen({
+          fechaInicio,
+          fechaFin,
+          sucursalId: isSuperAdmin ? sedeFilter : currentUser.sucursalId || 1,
+        });
+        if (res.success) {
+          setData(res);
+          setLastUpdatedLabel(formatHourMinute(new Date()));
+        } else if (!silent) {
+          onShowToast?.('Error en reportes', res.message || 'No se pudo cargar el reporte.', 'error');
+        }
+      } finally {
+        if (!silent) setLoading(false);
       }
-    } finally {
-      setLoading(false);
-    }
-  };
+    },
+    [fechaInicio, fechaFin, sedeFilter, isSuperAdmin, currentUser.sucursalId]
+  );
 
+  // Carga inicial y al cambiar filtros
   useEffect(() => {
-    fetchReporte();
-  }, [fechaInicio, fechaFin, sedeFilter]);
+    fetchReporte(false);
+  }, [fetchReporte]);
+
+  // Actualización automática silenciosa cada 25 segundos + al regresar a la pestaña
+  useEffect(() => {
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        fetchReporte(true);
+      }
+    }, 25000);
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        fetchReporte(true);
+      }
+    };
+
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+    };
+  }, [fetchReporte]);
 
   const kpis = data?.kpis;
   const comparativaSedes = data?.comparativaSedes || [];
@@ -179,6 +212,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const ventasPorMetodo = data?.ventas?.porMetodoPago || [];
   const movimientosDetalle = data?.movimientos?.detalle || [];
   const pedidosDetalle = data?.pedidos?.detalle || [];
+  const repuestosPorTecnico = data?.repuestosTecnicos?.porTecnico || [];
+  const repuestosDetalle = data?.repuestosTecnicos?.detalle || [];
 
   const maxVentasSede = useMemo(
     () => Math.max(1, ...comparativaSedes.map((s) => s.ventasTotal)),
@@ -240,101 +275,45 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     });
   }, [pedidosDetalle, pedidoEstadoFilter, pedidoSearch]);
 
-  // Exportar CSV UTF-8 (Excel) de la pestaña activa
-  const handleExportCsv = () => {
-    let headers: string[] = [];
-    let rows: Array<Array<string | number>> = [];
-    let filename = `reporte_${activeTab}_${fechaInicio}_al_${fechaFin}.csv`;
+  const repuestosFiltrados = useMemo(() => {
+    const q = repSearch.trim().toLowerCase();
+    return repuestosDetalle.filter((r) => {
+      if (repTecnicoFilter !== 'TODOS' && r.tecnicoNombre !== repTecnicoFilter) return false;
+      if (repStockFilter === 'DESCONTADO' && !r.descontadoStock) return false;
+      if (repStockFilter === 'RESERVADO' && r.descontadoStock) return false;
+      if (!q) return true;
+      return (
+        r.tecnicoNombre.toLowerCase().includes(q) ||
+        r.descripcion.toLowerCase().includes(q) ||
+        r.productoCodigo.toLowerCase().includes(q) ||
+        r.ordenCodigo.toLowerCase().includes(q) ||
+        r.equipoNombre.toLowerCase().includes(q) ||
+        r.sucursalNombre.toLowerCase().includes(q)
+      );
+    });
+  }, [repuestosDetalle, repTecnicoFilter, repStockFilter, repSearch]);
 
-    if (activeTab === 'resumen') {
-      headers = [
-        'Sede',
-        'Ventas (#)',
-        'Total Vendido (S/)',
-        'Préstamos Enviados',
-        'Préstamos Recibidos',
-        'Traslados Enviados',
-        'Traslados Recibidos',
-        'Pedidos Realizados',
-        'Pedidos Llegados',
-        'Pedidos Pendientes',
-        'Monto Pedidos (S/)',
-      ];
-      rows = comparativaSedes.map((s) => [
-        s.sucursalNombre,
-        s.ventasCantidad,
-        s.ventasTotal.toFixed(2),
-        s.prestamosEnviados,
-        s.prestamosRecibidos,
-        s.trasladosEnviados,
-        s.trasladosRecibidos,
-        s.pedidosTotalCantidad,
-        s.pedidosLlegadosCantidad,
-        s.pedidosPendientesCantidad,
-        s.pedidosMontoTotal.toFixed(2),
-      ]);
-    } else if (activeTab === 'ventas') {
-      headers = ['Comprobante', 'Tipo', 'Fecha/Hora', 'Sede', 'Cliente', 'Documento', 'Vendedor', 'Método Pago', 'Unidades', 'Total (S/)', 'Estado'];
-      rows = ventasFiltradas.map((v) => [
-        v.codigoComprobante,
-        v.tipoComprobante,
-        formatDateTime(v.fechaVenta),
-        v.sucursalNombre,
-        v.clienteNombre,
-        v.clienteDocumento,
-        v.vendedorNombre,
-        v.metodoPago,
-        v.totalUnidades,
-        v.total.toFixed(2),
-        v.estado,
-      ]);
-    } else if (activeTab === 'prestamos') {
-      headers = ['Código', 'Tipo', 'Fecha', 'Producto', 'Cantidad', 'Sede Origen', 'Sede Destino', 'Solicitado Por', 'Aprobado Por', 'Estado', 'Motivo'];
-      rows = movimientosFiltrados.map((m) => [
-        m.codigo,
-        m.tipo,
-        formatDateTime(m.fechaSolicitud),
-        m.productoNombre,
-        m.cantidad,
-        m.sedeOrigenNombre,
-        m.sedeDestinoNombre,
-        m.solicitadoPor,
-        m.aprobadoPor,
-        m.estadoNombre,
-        m.motivo,
-      ]);
-    } else {
-      headers = ['Orden', 'Fecha Pedido', 'Sede Destino', 'Proveedor', 'RUC', 'Estado Llegada', '¿Llegó?', 'Guía', 'Factura', 'Unidades', 'Productos', 'Total (S/)'];
-      rows = pedidosFiltrados.map((p) => [
-        p.codigo,
-        formatDateTime(p.fechaCompra),
-        p.sucursalNombre,
-        p.proveedorRazonSocial,
-        p.proveedorRuc,
-        p.estadoEtiqueta,
-        p.llego ? 'SÍ' : 'NO',
-        p.guiaRemision || '-',
-        p.facturaProveedor || '-',
-        p.totalUnidades,
-        p.items.map((it) => `${it.cantidad}x ${it.nombre}`).join(' | '),
-        p.total.toFixed(2),
-      ]);
+  // Descargar Excel profesional (.xlsx) con 5 hojas estilizadas
+  const handleExportExcel = async () => {
+    setIsExportingExcel(true);
+    try {
+      const res = await reportService.descargarExcel({
+        fechaInicio,
+        fechaFin,
+        sucursalId: isSuperAdmin ? sedeFilter : currentUser.sucursalId || 1,
+      });
+      if (res.success) {
+        onShowToast?.(
+          'Excel Profesional Generado',
+          `Se descargó ${res.filename} con formato corporativo y 5 hojas.`,
+          'success'
+        );
+      } else {
+        onShowToast?.('Error al exportar', res.message || 'No se pudo descargar el Excel.', 'error');
+      }
+    } finally {
+      setIsExportingExcel(false);
     }
-
-    const csvContent =
-      '\uFEFF' +
-      [headers.map(escapeCsv).join(','), ...rows.map((r) => r.map(escapeCsv).join(','))].join('\r\n');
-
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    onShowToast?.('Reporte Exportado', `Archivo ${filename} descargado para Excel.`, 'success');
   };
 
   const getPedidoBadge = (estado: string) => {
@@ -386,42 +365,43 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         {/* Header Ejecutivo */}
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 print:hidden">
           <div>
-            <div className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 border border-blue-200 px-3 py-1 text-[11px] font-bold text-[#00346F] mb-2">
-              <BarChart3 className="w-3.5 h-3.5" />
-              Inteligencia Operativa & Control Multi-Sede
+            <div className="flex flex-wrap items-center gap-2 mb-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 border border-blue-200 px-3 py-1 text-[11px] font-bold text-[#00346F]">
+                <BarChart3 className="w-3.5 h-3.5" />
+                Inteligencia Operativa & Control Multi-Sede
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-[10px] font-bold text-emerald-700">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                Sincronización automática • {lastUpdatedLabel}
+              </span>
             </div>
             <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight text-[#0B1C30]">
               Reportes Gerenciales
             </h1>
             <p className="text-xs md:text-sm text-slate-500 mt-1">
-              Ventas por sede, préstamos entre sucursales y seguimiento de pedidos a proveedores (pedidos vs llegados).
+              Ventas por sede, préstamos entre sucursales, pedidos a proveedores y control de repuestos retirados por técnicos.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={fetchReporte}
-              disabled={loading}
-              className="px-3.5 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold flex items-center gap-1.5 shadow-2xs cursor-pointer"
+              onClick={handleExportExcel}
+              disabled={loading || isExportingExcel || !data}
+              className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer transition-colors"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-[#00346F]' : ''}`} />
-              Actualizar
-            </button>
-            <button
-              type="button"
-              onClick={handleExportCsv}
-              disabled={loading || !data}
-              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5" />
-              Exportar Excel (CSV)
+              {isExportingExcel ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+              )}
+              {isExportingExcel ? 'Generando Excel...' : 'Exportar Excel (.xlsx)'}
             </button>
             <button
               type="button"
               onClick={() => window.print()}
               disabled={loading || !data}
-              className="px-3.5 py-2 rounded-xl bg-[#00346F] hover:bg-[#004A99] disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer"
+              className="px-4 py-2 rounded-xl bg-[#00346F] hover:bg-[#004A99] disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer transition-colors"
             >
               <Printer className="w-3.5 h-3.5" />
               Imprimir / PDF
@@ -527,7 +507,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               {formatCurrency(kpis?.totalVendido || 0)}
             </p>
             <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500">
-              <span><strong>{kpis?.cantidadVentas || 0}</strong> comprobantes emitidos</span>
+              <span><strong>{kpis?.cantidadVentas || 0}</strong> comprobantes</span>
               <span className="font-mono text-emerald-700 font-semibold">
                 Prom: {formatCurrency(kpis?.ticketPromedio || 0)}
               </span>
@@ -547,7 +527,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               {kpis?.totalMovimientos || 0}
             </p>
             <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500">
-              <span><strong>{kpis?.totalPrestamos || 0}</strong> préstamos • <strong>{kpis?.totalTraslados || 0}</strong> traslados</span>
+              <span><strong>{kpis?.totalPrestamos || 0}</strong> prést. • <strong>{kpis?.totalTraslados || 0}</strong> trasl.</span>
               <span className="text-amber-700 font-bold">
                 {kpis?.movimientosPendientes || 0} activos
               </span>
@@ -567,9 +547,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               {formatCurrency(kpis?.totalPedidosMonto || 0)}
             </p>
             <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500">
-              <span><strong>{kpis?.totalPedidos || 0}</strong> órdenes solicitadas</span>
+              <span><strong>{kpis?.pedidosLlegados || 0}/{kpis?.totalPedidos || 0}</strong> llegaron</span>
               <span className="text-amber-700 font-bold">
-                {kpis?.pedidosPendientes || 0} por llegar
+                {kpis?.pedidosPendientes || 0} pend.
               </span>
             </div>
           </div>
@@ -577,19 +557,20 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                Mercadería Llegada
+                Repuestos por Técnicos
               </span>
-              <div className="p-2 rounded-xl bg-teal-50 text-teal-600">
-                <CheckCircle2 className="w-4 h-4" />
+              <div className="p-2 rounded-xl bg-amber-50 text-amber-600">
+                <Wrench className="w-4 h-4" />
               </div>
             </div>
-            <p className="mt-2 text-2xl font-black font-mono text-emerald-700">
-              {kpis?.pedidosLlegados || 0} / {kpis?.totalPedidos || 0}
+            <p className="mt-2 text-2xl font-black font-mono text-[#0B1C30]">
+              {kpis?.unidadesRepuestosDescontadas || 0}{' '}
+              <span className="text-xs font-sans font-bold text-slate-400">und. desc.</span>
             </p>
             <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500">
-              <span>Recibidos en almacén</span>
+              <span><strong>{kpis?.totalRepuestosTecnicos || 0}</strong> retiros registrados</span>
               <span className="font-mono font-bold text-slate-700">
-                {formatCurrency(kpis?.totalLlegadosMonto || 0)}
+                {formatCurrency(kpis?.montoRepuestosTecnicos || 0)}
               </span>
             </div>
           </div>
@@ -604,6 +585,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                 { id: 'ventas', label: 'Ventas', icon: Receipt, count: ventasDetalle.length },
                 { id: 'prestamos', label: 'Préstamos & Traslados', icon: ArrowLeftRight, count: movimientosDetalle.length },
                 { id: 'pedidos', label: 'Pedidos a Proveedores', icon: Truck, count: pedidosDetalle.length },
+                { id: 'repuestos', label: 'Repuestos por Técnico', icon: Wrench, count: repuestosDetalle.length },
               ] as const
             ).map((tab) => {
               const Icon = tab.icon;
@@ -613,7 +595,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`px-4 py-2.5 rounded-t-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer border-b-2 ${
+                  className={`px-3.5 py-2.5 rounded-t-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer border-b-2 ${
                     isAct
                       ? 'bg-white text-[#00346F] border-[#00346F] shadow-2xs'
                       : 'text-slate-600 border-transparent hover:text-[#00346F] hover:bg-white/60'
@@ -645,15 +627,13 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                 {/* TAB 1: RESUMEN COMPARATIVO POR SEDE */}
                 {activeTab === 'resumen' && (
                   <div className="space-y-6">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                      <div>
-                        <h2 className="text-sm font-extrabold text-slate-800">
-                          Comparativa Operativa por Sede ({fechaInicio} al {fechaFin})
-                        </h2>
-                        <p className="text-xs text-slate-500">
-                          Desempeño consolidado de ventas, préstamos entre sucursales y pedidos a proveedores en cada sede.
-                        </p>
-                      </div>
+                    <div>
+                      <h2 className="text-sm font-extrabold text-slate-800">
+                        Comparativa Operativa por Sede ({fechaInicio} al {fechaFin})
+                      </h2>
+                      <p className="text-xs text-slate-500">
+                        Desempeño consolidado de ventas, préstamos entre sucursales, pedidos a proveedores y repuestos retirados por técnicos.
+                      </p>
                     </div>
 
                     {comparativaSedes.length === 0 ? (
@@ -746,9 +726,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                                 <th className="px-4 py-3 text-right">Ventas (#)</th>
                                 <th className="px-4 py-3 text-right">Total Vendido</th>
                                 <th className="px-4 py-3 text-center">Préstamos (Env / Rec)</th>
-                                <th className="px-4 py-3 text-center">Traslados (Env / Rec)</th>
                                 <th className="px-4 py-3 text-center">Pedidos Proveedor</th>
                                 <th className="px-4 py-3 text-right">Monto Pedidos</th>
+                                <th className="px-4 py-3 text-center">Repuestos Téc.</th>
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-100 bg-white">
@@ -772,11 +752,6 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                                       {s.prestamosRecibidos} ↓
                                     </span>
                                   </td>
-                                  <td className="px-4 py-3 text-center font-mono text-slate-700">
-                                    <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-bold">
-                                      {s.trasladosEnviados} ↑ / {s.trasladosRecibidos} ↓
-                                    </span>
-                                  </td>
                                   <td className="px-4 py-3 text-center">
                                     <div className="inline-flex items-center gap-1.5 text-[11px] font-bold">
                                       <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700">
@@ -791,6 +766,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                                   </td>
                                   <td className="px-4 py-3 text-right font-mono font-bold text-[#00346F]">
                                     {formatCurrency(s.pedidosMontoTotal)}
+                                  </td>
+                                  <td className="px-4 py-3 text-center font-mono font-bold text-amber-800">
+                                    {s.repuestosRetiradosUnidades || 0} und.
                                   </td>
                                 </tr>
                               ))}
@@ -1115,7 +1093,6 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                                 </div>
                               </div>
 
-                              {/* Detalle expandible de qué productos se pidieron */}
                               {isExpanded && (
                                 <div className="border-t border-slate-200 bg-slate-50/70 p-4 space-y-2.5">
                                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
@@ -1181,6 +1158,194 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                           );
                         })
                       )}
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 5: REPUESTOS RETIRADOS / SOLICITADOS POR TÉCNICOS */}
+                {activeTab === 'repuestos' && (
+                  <div className="space-y-5">
+                    <div>
+                      <h2 className="text-sm font-extrabold text-slate-800">
+                        Control de Repuestos Retirados por Técnicos
+                      </h2>
+                      <p className="text-xs text-slate-500">
+                        Auditoría de qué técnico solicitó o descontó cada repuesto del almacén, para qué orden y en qué sede.
+                      </p>
+                    </div>
+
+                    {/* Tarjetas resumen por técnico */}
+                    {repuestosPorTecnico.length > 0 && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                        {repuestosPorTecnico.map((t) => {
+                          const isSelected = repTecnicoFilter === t.tecnicoNombre;
+                          return (
+                            <button
+                              key={`${t.tecnicoId}-${t.tecnicoNombre}`}
+                              type="button"
+                              onClick={() =>
+                                setRepTecnicoFilter(isSelected ? 'TODOS' : t.tecnicoNombre)
+                              }
+                              className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
+                                isSelected
+                                  ? 'bg-blue-50 border-[#00346F] ring-2 ring-[#00346F]/20'
+                                  : 'bg-slate-50/70 border-slate-200 hover:bg-white hover:border-blue-300'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <div className="p-1.5 rounded-lg bg-[#00346F] text-white shrink-0">
+                                    <UserCheck className="w-3.5 h-3.5" />
+                                  </div>
+                                  <span className="font-bold text-xs text-slate-800 truncate">
+                                    {t.tecnicoNombre}
+                                  </span>
+                                </div>
+                                <span className="font-mono text-xs font-black text-[#00346F] shrink-0">
+                                  {formatCurrency(t.montoTotal)}
+                                </span>
+                              </div>
+                              <div className="mt-2 flex items-center justify-between text-[11px]">
+                                <span className="text-emerald-700 font-bold">
+                                  {t.unidadesDescontadas} und. descontadas
+                                </span>
+                                <span className="text-slate-500">
+                                  {t.totalSolicitudes} retiro{t.totalSolicitudes === 1 ? '' : 's'}
+                                  {t.unidadesReservadas > 0 ? ` • ${t.unidadesReservadas} en pres.` : ''}
+                                </span>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Filtros de Repuestos */}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 print:hidden">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(
+                          [
+                            { id: 'TODOS', label: 'Todos' },
+                            { id: 'DESCONTADO', label: 'Descontados del Almacén' },
+                            { id: 'RESERVADO', label: 'En Presupuesto / Reservado' },
+                          ] as const
+                        ).map((f) => (
+                          <button
+                            key={f.id}
+                            type="button"
+                            onClick={() => setRepStockFilter(f.id)}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                              repStockFilter === f.id
+                                ? 'bg-[#00346F] text-white'
+                                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                            }`}
+                          >
+                            {f.label}
+                          </button>
+                        ))}
+                        {repTecnicoFilter !== 'TODOS' && (
+                          <button
+                            type="button"
+                            onClick={() => setRepTecnicoFilter('TODOS')}
+                            className="px-2.5 py-1.5 rounded-lg bg-blue-100 text-[#00346F] text-xs font-bold cursor-pointer"
+                          >
+                            Técnico: {repTecnicoFilter} ✕
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="relative w-full sm:w-72">
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                        <input
+                          type="text"
+                          value={repSearch}
+                          onChange={(e) => setRepSearch(e.target.value)}
+                          placeholder="Buscar técnico, repuesto, OT, sede..."
+                          className="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs focus:bg-white focus:border-[#00346F] focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Tabla detallada de Repuestos por Técnico */}
+                    <div className="overflow-x-auto rounded-xl border border-slate-200">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-slate-100/90 text-[11px] font-bold uppercase text-slate-600 border-b border-slate-200">
+                          <tr>
+                            <th className="px-4 py-3">Fecha / Hora</th>
+                            <th className="px-4 py-3">Técnico Responsable</th>
+                            <th className="px-4 py-3">Sede</th>
+                            <th className="px-4 py-3">Orden / Equipo</th>
+                            <th className="px-4 py-3">Repuesto Solicitado</th>
+                            <th className="px-4 py-3 text-center">Cant.</th>
+                            <th className="px-4 py-3 text-right">Total</th>
+                            <th className="px-4 py-3 text-center">Estado Stock</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 bg-white">
+                          {repuestosFiltrados.length === 0 ? (
+                            <tr>
+                              <td colSpan={8} className="px-4 py-10 text-center text-slate-400">
+                                No hay retiros de repuestos registrados para este período o filtro.
+                              </td>
+                            </tr>
+                          ) : (
+                            repuestosFiltrados.map((r) => (
+                              <tr key={r.id} className="hover:bg-blue-50/30">
+                                <td className="px-4 py-3 font-mono text-[11px] text-slate-600">
+                                  {formatDateTime(r.fechaRegistro)}
+                                </td>
+                                <td className="px-4 py-3 font-bold text-slate-800">
+                                  {r.tecnicoNombre}
+                                </td>
+                                <td className="px-4 py-3 text-slate-600 font-semibold">
+                                  {r.sucursalNombre}
+                                </td>
+                                <td className="px-4 py-3">
+                                  <span className="font-mono font-bold text-[#00346F] block">
+                                    {r.ordenCodigo}
+                                  </span>
+                                  <span className="text-[10px] text-slate-500">
+                                    {r.equipoNombre} • {r.clienteNombre}
+                                  </span>
+                                </td>
+                                <td className="px-4 py-3">
+                                  <span className="font-bold text-slate-800 block">{r.descripcion}</span>
+                                  <span className="font-mono text-[10px] text-slate-400">
+                                    {r.productoCodigo}
+                                  </span>
+                                </td>
+                                <td className="px-4 py-3 text-center font-mono font-black text-slate-900">
+                                  {r.cantidad}
+                                </td>
+                                <td className="px-4 py-3 text-right font-mono font-black text-slate-900">
+                                  {formatCurrency(r.total)}
+                                </td>
+                                <td className="px-4 py-3 text-center">
+                                  <span
+                                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
+                                      r.descontadoStock
+                                        ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                                        : 'bg-amber-50 border-amber-200 text-amber-800'
+                                    }`}
+                                  >
+                                    {r.descontadoStock ? (
+                                      <>
+                                        <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                                        Descontado del Almacén
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Clock className="w-3 h-3 text-amber-600" />
+                                        En Presupuesto
+                                      </>
+                                    )}
+                                  </span>
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
                     </div>
                   </div>
                 )}

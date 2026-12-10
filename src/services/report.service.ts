@@ -21,6 +21,7 @@ export interface ReporteComparativaSede {
   pedidosLlegadosCantidad: number;
   pedidosPendientesCantidad: number;
   pedidosMontoTotal: number;
+  repuestosRetiradosUnidades: number;
 }
 
 export interface ReporteVentaItem {
@@ -97,6 +98,35 @@ export interface ReportePedidoProveedor {
   items: ReportePedidoItemDetalle[];
 }
 
+export interface ReporteRepuestoTecnicoResumen {
+  tecnicoId: number;
+  tecnicoNombre: string;
+  totalSolicitudes: number;
+  unidadesDescontadas: number;
+  unidadesReservadas: number;
+  montoTotal: number;
+}
+
+export interface ReporteRepuestoTecnicoItem {
+  id: number;
+  ordenId: number;
+  ordenCodigo: string;
+  sucursalId: number;
+  sucursalNombre: string;
+  tecnicoId: number;
+  tecnicoNombre: string;
+  equipoNombre: string;
+  clienteNombre: string;
+  productoCodigo: string;
+  descripcion: string;
+  cantidad: number;
+  precioUnitario: number;
+  total: number;
+  descontadoStock: boolean;
+  estadoOrden: string;
+  fechaRegistro: string;
+}
+
 export interface ReporteResumenResponse {
   success: boolean;
   message?: string;
@@ -104,6 +134,7 @@ export interface ReporteResumenResponse {
     fechaInicio: string;
     fechaFin: string;
     sucursalId: number | null;
+    sedeNombre?: string;
   };
   kpis?: {
     totalVendido: number;
@@ -120,6 +151,9 @@ export interface ReporteResumenResponse {
     pedidosPendientes: number;
     totalPedidosMonto: number;
     totalLlegadosMonto: number;
+    totalRepuestosTecnicos: number;
+    unidadesRepuestosDescontadas: number;
+    montoRepuestosTecnicos: number;
   };
   comparativaSedes?: ReporteComparativaSede[];
   ventas?: {
@@ -131,6 +165,10 @@ export interface ReporteResumenResponse {
   };
   pedidos?: {
     detalle: ReportePedidoProveedor[];
+  };
+  repuestosTecnicos?: {
+    porTecnico: ReporteRepuestoTecnicoResumen[];
+    detalle: ReporteRepuestoTecnicoItem[];
   };
 }
 
@@ -156,6 +194,44 @@ export const reportService = {
         success: false,
         message: 'No se pudo conectar con el servidor para cargar los reportes.',
       };
+    }
+  },
+
+  async descargarExcel(params: {
+    fechaInicio: string;
+    fechaFin: string;
+    sucursalId?: number | null;
+  }): Promise<{ success: boolean; filename?: string; message?: string }> {
+    try {
+      const qs = new URLSearchParams();
+      qs.set('fechaInicio', params.fechaInicio);
+      qs.set('fechaFin', params.fechaFin);
+      qs.set('sucursal_id', params.sucursalId ? String(params.sucursalId) : 'ALL');
+
+      const token = sessionStorage.getItem('mg_auth_token');
+      const res = await fetch(`${API_BASE_URL}/reportes/excel?${qs.toString()}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+
+      if (!res.ok) {
+        return { success: false, message: 'No se pudo generar el archivo Excel.' };
+      }
+
+      const blob = await res.blob();
+      const filename = `Reporte_MG_Solutions_${params.fechaInicio}_al_${params.fechaFin}.xlsx`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+
+      return { success: true, filename };
+    } catch (error: any) {
+      console.error('Error descargando Excel:', error);
+      return { success: false, message: 'Error de conexión al descargar el Excel.' };
     }
   },
 };
