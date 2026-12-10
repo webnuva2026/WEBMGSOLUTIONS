@@ -27,6 +27,7 @@ import transferRoutes from './routes/transfer.routes';
 import purchaseRoutes from './routes/purchase.routes';
 import consultaRoutes from './routes/consulta.routes';
 import maintenanceRoutes from './routes/maintenance.routes';
+import reportRoutes from './routes/report.routes';
 import { seedSuperAdmin, normalizeRolesModules } from './utils/seed-superadmin';
 import { seedPrintersCatalog } from './utils/seed-printers';
 
@@ -65,6 +66,7 @@ app.use('/api', saleRoutes);
 app.use('/api', workshopRoutes);
 app.use('/api', consultaRoutes);
 app.use('/api', maintenanceRoutes);
+app.use('/api', reportRoutes);
 
 
 const distPath = path.resolve(process.cwd(), 'dist');

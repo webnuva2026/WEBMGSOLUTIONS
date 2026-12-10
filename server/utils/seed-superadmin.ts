@@ -13,6 +13,7 @@ export const ALL_MODULES = [
   'panel-almacen',
   'compras',
   'movimientos',
+  'reportes',
   'catalogo',
   'usuarios',
   'sucursales',

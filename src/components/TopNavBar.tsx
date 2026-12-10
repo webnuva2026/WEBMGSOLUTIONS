@@ -28,6 +28,7 @@ import {
   ChevronRight,
   ChevronDown,
   Globe,
+  BarChart3,
   Check,
   LayoutGrid,
 } from 'lucide-react';
@@ -89,6 +90,12 @@ const MODULE_METADATA: Record<string, ModuleMeta> = {
     subtitle: 'Traslados físicos, guías de remisión y préstamos inter-sucursal',
     icon: ArrowLeftRight,
     badge: 'Multi-Sede',
+  },
+  reportes: {
+    title: 'Reportes Gerenciales',
+    subtitle: 'Ventas por sede, préstamos inter-sucursal y pedidos a proveedores',
+    icon: BarChart3,
+    badge: 'Analítica',
   },
   catalogo: {
     title: 'Catálogo Maestro',

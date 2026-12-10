@@ -18,6 +18,7 @@ import {
   Boxes,
   Cpu,
   LogOut,
+  BarChart3,
 } from 'lucide-react';
 import { Usuario } from '../types';
 
@@ -59,6 +60,7 @@ export const SideNavBar: React.FC<SideNavBarProps> = ({
       icon: <Boxes className="w-5 h-5 shrink-0" strokeWidth={1.75} />,
     },
     movimientos: { label: 'Movimientos entre sedes', icon: <ArrowLeftRight className="w-5 h-5 shrink-0" strokeWidth={1.75} /> },
+    reportes: { label: 'Reportes Gerenciales', icon: <BarChart3 className="w-5 h-5 shrink-0" strokeWidth={1.75} /> },
     catalogo: { label: 'Catálogo Maestro', icon: <Layers className="w-5 h-5 shrink-0" strokeWidth={1.75} /> },
     categorias: { label: 'Catálogo Maestro', icon: <Layers className="w-5 h-5 shrink-0" strokeWidth={1.75} /> },
     marcas: { label: 'Catálogo Maestro', icon: <Layers className="w-5 h-5 shrink-0" strokeWidth={1.75} /> },
@@ -137,6 +139,7 @@ export const SideNavBar: React.FC<SideNavBarProps> = ({
         'equipos',
         'clientes',
         'movimientos',
+        'reportes',
         'catalogo',
         'usuarios',
         'sucursales',

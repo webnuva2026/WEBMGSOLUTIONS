@@ -60,6 +60,7 @@ import { ReceptionDashboardView } from './components/ReceptionDashboardView';
 import { WarehouseDashboardView } from './components/WarehouseDashboardView';
 import { PurchasesView } from './components/PurchasesView';
 import { CashRegisterView } from './components/CashRegisterView';
+import { ReportsView } from './components/ReportsView';
 import { ForceChangePasswordModal } from './components/ForceChangePasswordModal';
 import { authService } from './services/auth.service';
 import { companyService } from './services/company.service';
@@ -1388,6 +1389,22 @@ export function App() {
               readOnly={currentUser.rol === 'TECNICO'}
             />
           )}
+
+          {activeView === 'reportes' &&
+            (currentUser.rol === 'SUPERADMIN' ||
+              currentUser.rol === 'ADMIN' ||
+              hasModuleAccess(currentUser.modulosPermitidos, 'reportes')) && (
+              <ReportsView
+                currentUser={currentUser}
+                sucursales={sucursalesActivas}
+                activeSucursalId={
+                  currentUser.rol === 'SUPERADMIN'
+                    ? selectedSedeId
+                    : currentUser.sucursalId || 1
+                }
+                onShowToast={showToast}
+              />
+            )}
 
         </main>
       </div>
