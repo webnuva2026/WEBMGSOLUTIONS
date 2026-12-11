@@ -153,6 +153,12 @@ export const SideNavBar: React.FC<SideNavBarProps> = ({
         if (m === 'productos') return 'panel-almacen';
         return m;
       });
+      const isAdminRole =
+        String(currentUser.rol || '').toUpperCase().includes('ADMIN') ||
+        String(currentUser.rolNombre || '').toUpperCase().includes('ADMIN');
+      if (isAdminRole && !mapped.includes('reportes')) {
+        mapped.push('reportes');
+      }
       list = Array.from<string>(new Set(mapped));
     }
 

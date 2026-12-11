@@ -90,6 +90,42 @@ export async function normalizeRolesModules(): Promise<void> {
   } catch (err) {
     console.error('⚠️ Error al normalizar módulos de roles:', err);
   }
+
+  // Habilitar módulo 'reportes' automáticamente para todos los roles administrativos (SUPERADMIN / ADMIN / Administrador)
+  const REPORTES_SEED_KEY = 'roles_add_reportes_v4_2026_12';
+  try {
+    const [repDone] = await pool.query<RowDataPacket[]>(
+      'SELECT seed_key FROM _catalog_seeds WHERE seed_key = ? LIMIT 1',
+      [REPORTES_SEED_KEY]
+    );
+    if (repDone.length === 0) {
+      const [adminRoles] = await pool.query<RowDataPacket[]>(
+        `SELECT id, codigo, nombre, modulos_predeterminados FROM roles
+         WHERE UPPER(codigo) LIKE '%ADMIN%' OR UPPER(nombre) LIKE '%ADMIN%'`
+      );
+      for (const r of adminRoles) {
+        let mods: string[] = [];
+        try {
+          mods = Array.isArray(r.modulos_predeterminados)
+            ? r.modulos_predeterminados.map(String)
+            : JSON.parse(String(r.modulos_predeterminados || '[]'));
+        } catch {
+          mods = [];
+        }
+        if (!mods.includes('reportes')) {
+          mods.push('reportes');
+          await pool.query(
+            'UPDATE roles SET modulos_predeterminados = ? WHERE id = ?',
+            [JSON.stringify(mods), r.id]
+          );
+        }
+      }
+      await pool.query('INSERT IGNORE INTO _catalog_seeds (seed_key) VALUES (?)', [REPORTES_SEED_KEY]);
+      console.log(`✅ Módulo 'reportes' habilitado en ${adminRoles.length} roles administrativos.`);
+    }
+  } catch (err) {
+    console.error('⚠️ Error al habilitar reportes en roles admin:', err);
+  }
 }
 
 export async function seedSuperAdmin(): Promise<void> {

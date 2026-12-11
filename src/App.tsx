@@ -1393,6 +1393,8 @@ export function App() {
           {activeView === 'reportes' &&
             (currentUser.rol === 'SUPERADMIN' ||
               currentUser.rol === 'ADMIN' ||
+              String(currentUser.rol || '').toUpperCase().includes('ADMIN') ||
+              String(currentUser.rolNombre || '').toUpperCase().includes('ADMIN') ||
               hasModuleAccess(currentUser.modulosPermitidos, 'reportes')) && (
               <ReportsView
                 currentUser={currentUser}
