@@ -374,6 +374,7 @@ export interface Venta {
   descuento: number;
   total: number;
   metodoPago: MetodoPago;
+  codigoOperacion?: string;
   montoRecibido?: number;
   vuelto?: number;
   estado: 'EMITIDO' | 'ANULADO';

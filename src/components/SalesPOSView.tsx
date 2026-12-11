@@ -210,6 +210,7 @@ export const SalesPOSView: React.FC<SalesPOSViewProps> = ({
   const [clientSearchQuery, setClientSearchQuery] = useState('');
   const [isClientSearchOpen, setIsClientSearchOpen] = useState(false);
   const [metodoPago, setMetodoPago] = useState<MetodoPago>('EFECTIVO');
+  const [codigoOperacion, setCodigoOperacion] = useState<string>('');
   const [montoRecibido, setMontoRecibido] = useState<string>('');
   const [descuentoGlobal, setDescuentoGlobal] = useState<number>(0);
   const [createdClientLocal, setCreatedClientLocal] = useState<Cliente | null>(null);
@@ -871,6 +872,16 @@ export const SalesPOSView: React.FC<SalesPOSViewProps> = ({
       return;
     }
 
+    const opCodeTrimmed = codigoOperacion.trim().toUpperCase();
+    if (metodoPago !== 'EFECTIVO' && opCodeTrimmed.length < 4) {
+      onShowToast(
+        'Código de operación obligatorio',
+        `Para pagos con ${metodoPago === 'YAPE_PLIN' ? 'Yape / Plin' : metodoPago === 'TARJETA' ? 'Tarjeta' : 'Transferencia'} debe ingresar el código de operación (mínimo 4 caracteres).`,
+        'warning'
+      );
+      return;
+    }
+
     // Validar productos seriados (Laptops, Impresoras)
     for (const item of cart) {
       const prod = productos.find((p) => p.id === item.productoId);
@@ -909,7 +920,11 @@ export const SalesPOSView: React.FC<SalesPOSViewProps> = ({
           descuento: 0,
           series: item.series || [],
         })),
-        observaciones: `Venta POS emitida por ${currentUser.nombreCompleto}`,
+        codigoOperacion: metodoPago !== 'EFECTIVO' ? opCodeTrimmed : undefined,
+        observaciones:
+          metodoPago !== 'EFECTIVO'
+            ? `[OP: ${opCodeTrimmed}] Venta POS emitida por ${currentUser.nombreCompleto}`
+            : `Venta POS emitida por ${currentUser.nombreCompleto}`,
       };
 
       const res = await saleService.createVenta(salePayload);
@@ -942,6 +957,7 @@ export const SalesPOSView: React.FC<SalesPOSViewProps> = ({
         descuento: descuentoGlobal,
         total: parseFloat(totalNeto.toFixed(2)),
         metodoPago,
+        codigoOperacion: metodoPago !== 'EFECTIVO' ? opCodeTrimmed : undefined,
         montoRecibido: metodoPago === 'EFECTIVO' ? montoRecibidoNum || totalNeto : totalNeto,
         vuelto: metodoPago === 'EFECTIVO' ? parseFloat(vueltoCalculado.toFixed(2)) : 0,
         estado: 'EMITIDO',
@@ -955,6 +971,7 @@ export const SalesPOSView: React.FC<SalesPOSViewProps> = ({
 
       // 2. Abrir ticket y resetear carrito
       setCompletedVenta(newSale);
+      setCodigoOperacion('');
       const targetEmail = (selectedClient?.email || '').trim();
       setReceiptEmailInput(targetEmail);
       setIsReceiptEmailSent(false);
@@ -2019,7 +2036,10 @@ export const SalesPOSView: React.FC<SalesPOSViewProps> = ({
                       <button
                         key={m.key}
                         type="button"
-                        onClick={() => setMetodoPago(m.key)}
+                        onClick={() => {
+                          setMetodoPago(m.key);
+                          if (m.key === 'EFECTIVO') setCodigoOperacion('');
+                        }}
                         className={`py-1.5 px-1 rounded-lg font-bold text-[10px] border flex flex-col items-center justify-center gap-0.5 transition-all ${metodoPago === m.key
                           ? 'bg-[#00346F] text-white border-[#00346F]'
                           : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
@@ -2058,6 +2078,34 @@ export const SalesPOSView: React.FC<SalesPOSViewProps> = ({
                       S/ {vueltoCalculado.toFixed(2)}
                     </div>
                   </div>
+                </div>
+              )}
+
+              {/* Código de Operación Obligatorio para Pagos Digitales (Yape/Plin, Tarjeta, Transferencia) */}
+              {metodoPago !== 'EFECTIVO' && (
+                <div className="bg-purple-50/80 p-2.5 rounded-lg border border-purple-300 space-y-1">
+                  <label className="block font-extrabold text-purple-950 text-[10px] uppercase tracking-wide">
+                    {metodoPago === 'YAPE_PLIN'
+                      ? 'N° / Código de Operación Yape o Plin *'
+                      : metodoPago === 'TARJETA'
+                      ? 'N° de Operación / Voucher Tarjeta *'
+                      : 'N° de Operación Transferencia *'}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={codigoOperacion}
+                    onChange={(e) => setCodigoOperacion(e.target.value.toUpperCase())}
+                    placeholder={
+                      metodoPago === 'YAPE_PLIN'
+                        ? 'Ej: 04829173 (obligatorio)'
+                        : 'Ej: OP-982341 (obligatorio)'
+                    }
+                    className="w-full p-2 bg-white border border-purple-300 rounded-lg font-mono text-xs font-bold uppercase text-purple-950 focus:outline-none focus:ring-2 focus:ring-purple-500"
+                  />
+                  <p className="text-[10px] text-purple-800">
+                    Obligatorio para emitir la venta y auditar el abono en Reportes Gerenciales.
+                  </p>
                 </div>
               )}
 
@@ -2429,6 +2477,12 @@ export const SalesPOSView: React.FC<SalesPOSViewProps> = ({
                     <span>FORMA DE PAGO:</span>
                     <span className="font-bold">{completedVenta.metodoPago}</span>
                   </div>
+                  {completedVenta.codigoOperacion && (
+                    <div className="flex justify-between text-[10px] text-slate-700 font-mono">
+                      <span>CÓD. OPERACIÓN:</span>
+                      <span className="font-bold">{completedVenta.codigoOperacion}</span>
+                    </div>
+                  )}
                   {completedVenta.metodoPago === 'EFECTIVO' && (
                     <>
                       <div className="flex justify-between text-[10px] text-slate-600">

@@ -23,6 +23,7 @@ export interface CreateVentaPayload {
   sucursalId?: number;
   items: VentaItemPayload[];
   observaciones?: string;
+  codigoOperacion?: string;
 }
 
 export interface VentaResponse {

@@ -92,6 +92,7 @@ async function buildReportPayload(req: AuthenticatedRequest) {
       e.nombre AS estado,
       v.estado_id AS estadoId,
       v.fecha_venta AS fechaVenta,
+      v.observaciones,
       COUNT(dv.id) AS totalItems,
       COALESCE(SUM(dv.cantidad), 0) AS totalUnidades
     FROM ventas v
@@ -112,30 +113,34 @@ async function buildReportPayload(req: AuthenticatedRequest) {
   ventasSql += `
     GROUP BY v.id, v.codigo_comprobante, tc.codigo, tc.nombre, v.sucursal_id, s.nombre,
              c.razon_social, per.nombres, per.apellidos, c.ruc, per.dni, u.nombre_completo,
-             mp.codigo, mp.nombre, v.subtotal, v.igv, v.total, e.nombre, v.estado_id, v.fecha_venta
+             mp.codigo, mp.nombre, v.subtotal, v.igv, v.total, e.nombre, v.estado_id, v.fecha_venta, v.observaciones
     ORDER BY v.fecha_venta DESC, v.id DESC
   `;
 
   const [ventasRows] = await pool.query<RowDataPacket[]>(ventasSql, ventasParams);
 
-  const ventasDetalle = ventasRows.map((r) => ({
-    id: r.id,
-    codigoComprobante: r.codigoComprobante,
-    tipoComprobante: r.tipoComprobanteNombre || r.tipoComprobanteCodigo,
-    sucursalId: Number(r.sucursalId) || 1,
-    sucursalNombre: r.sucursalNombre,
-    clienteNombre: String(r.clienteNombre || 'Cliente General').trim(),
-    clienteDocumento: r.clienteDocumento || '',
-    vendedorNombre: r.vendedorNombre,
-    metodoPago: r.metodoPagoNombre || r.metodoPagoCodigo || 'Efectivo',
-    subtotal: Number(r.subtotal) || 0,
-    igv: Number(r.igv) || 0,
-    total: Number(r.total) || 0,
-    estado: r.estado === 'ANULADO' || Number(r.estadoId) === 2 ? 'ANULADO' : 'EMITIDO',
-    fechaVenta: r.fechaVenta,
-    totalItems: Number(r.totalItems) || 0,
-    totalUnidades: Number(r.totalUnidades) || 0,
-  }));
+  const ventasDetalle = ventasRows.map((r) => {
+    const opMatch = String(r.observaciones || '').match(/\[OP:\s*([^\]]+)\]/i);
+    return {
+      id: r.id,
+      codigoComprobante: r.codigoComprobante,
+      tipoComprobante: r.tipoComprobanteNombre || r.tipoComprobanteCodigo,
+      sucursalId: Number(r.sucursalId) || 1,
+      sucursalNombre: r.sucursalNombre,
+      clienteNombre: String(r.clienteNombre || 'Cliente General').trim(),
+      clienteDocumento: r.clienteDocumento || '',
+      vendedorNombre: r.vendedorNombre,
+      metodoPago: r.metodoPagoNombre || r.metodoPagoCodigo || 'Efectivo',
+      codigoOperacion: opMatch ? opMatch[1].trim() : '',
+      subtotal: Number(r.subtotal) || 0,
+      igv: Number(r.igv) || 0,
+      total: Number(r.total) || 0,
+      estado: r.estado === 'ANULADO' || Number(r.estadoId) === 2 ? 'ANULADO' : 'EMITIDO',
+      fechaVenta: r.fechaVenta,
+      totalItems: Number(r.totalItems) || 0,
+      totalUnidades: Number(r.totalUnidades) || 0,
+    };
+  });
 
   const ventasValidas = ventasDetalle.filter((v) => v.estado !== 'ANULADO');
   const ventasAnuladas = ventasDetalle.filter((v) => v.estado === 'ANULADO');
@@ -825,12 +830,14 @@ export async function exportarReportesExcel(req: AuthenticatedRequest, res: Resp
         { header: 'DNI / RUC', key: 'clienteDocumento', width: 14, align: 'center' },
         { header: 'Vendedor', key: 'vendedorNombre', width: 26 },
         { header: 'Método de Pago', key: 'metodoPago', width: 22 },
+        { header: 'Cód. Operación', key: 'codigoOperacion', width: 18, align: 'center' },
         { header: 'Und.', key: 'totalUnidades', width: 8, numFmt: INT_FMT, align: 'center' },
         { header: 'Total (S/)', key: 'total', width: 16, numFmt: MONEY_FMT, align: 'right' },
         { header: 'Estado', key: 'estado', width: 12, align: 'center' },
       ],
       data.ventas.detalle.map((v) => ({
         ...v,
+        codigoOperacion: v.codigoOperacion || '-',
         fecha: formatLimaDateTime(v.fechaVenta),
       })),
       {

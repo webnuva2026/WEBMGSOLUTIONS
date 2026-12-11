@@ -34,6 +34,7 @@ export interface ReporteVentaItem {
   clienteDocumento: string;
   vendedorNombre: string;
   metodoPago: string;
+  codigoOperacion?: string;
   subtotal: number;
   igv: number;
   total: number;

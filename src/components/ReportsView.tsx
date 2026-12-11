@@ -236,7 +236,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         v.clienteDocumento.toLowerCase().includes(q) ||
         v.sucursalNombre.toLowerCase().includes(q) ||
         v.vendedorNombre.toLowerCase().includes(q) ||
-        v.metodoPago.toLowerCase().includes(q)
+        v.metodoPago.toLowerCase().includes(q) ||
+        (v.codigoOperacion || '').toLowerCase().includes(q)
     );
   }, [ventasDetalle, ventasSearch]);
 
@@ -469,7 +470,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                     <td>${esc(v.sucursalNombre)}</td>
                     <td>${esc(v.clienteNombre)}</td>
                     <td>${esc(v.vendedorNombre)}</td>
-                    <td>${esc(v.metodoPago)}</td>
+                    <td>${esc(v.metodoPago)}${v.codigoOperacion ? `<br/><span style="font-family:Consolas,monospace;font-size:8.5px;color:#5b21b6;font-weight:700;">Op: ${esc(v.codigoOperacion)}</span>` : ''}</td>
                     <td class="num">${esc(money(v.total))}</td>
                     <td class="ctr"><span class="${v.estado === 'ANULADO' ? 'badge-err' : 'badge-ok'}">${esc(v.estado)}</span></td>
                   </tr>`
@@ -1160,9 +1161,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                                 </td>
                                 <td className="px-4 py-3 text-slate-600">{v.vendedorNombre}</td>
                                 <td className="px-4 py-3">
-                                  <span className="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 font-semibold text-[11px]">
+                                  <span className="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 font-semibold text-[11px] inline-block">
                                     {v.metodoPago}
                                   </span>
+                                  {v.codigoOperacion && (
+                                    <span className="block mt-1 font-mono text-[10px] font-bold text-purple-800">
+                                      Op: {v.codigoOperacion}
+                                    </span>
+                                  )}
                                 </td>
                                 <td className="px-4 py-3 text-right font-mono font-black text-slate-900">
                                   {formatCurrency(v.total)}

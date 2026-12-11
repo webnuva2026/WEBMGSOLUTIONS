@@ -237,7 +237,25 @@ export async function createVenta(req: AuthenticatedRequest, res: Response): Pro
       sucursalId = 1,
       items = [],
       observaciones = '',
+      codigoOperacion = '',
     } = req.body;
+
+    const metodoPagoNum = Number(metodoPagoId) || 1;
+    const opMatch = String(observaciones || '').match(/\[OP:\s*([^\]]+)\]/i);
+    const opCodeClean = String(codigoOperacion || (opMatch ? opMatch[1] : '')).trim().toUpperCase();
+
+    if (metodoPagoNum !== 1 && opCodeClean.length < 4) {
+      res.status(400).json({
+        success: false,
+        message: 'El código de operación (mínimo 4 caracteres) es obligatorio para pagos con Yape/Plin, Tarjeta o Transferencia.',
+      });
+      return;
+    }
+
+    const finalObservaciones =
+      opCodeClean && !opMatch
+        ? `[OP: ${opCodeClean}] ${String(observaciones || '').trim()}`.trim()
+        : String(observaciones || '').trim();
 
     const usuarioId = req.user?.userId || 1;
 
@@ -409,7 +427,7 @@ export async function createVenta(req: AuthenticatedRequest, res: Response): Pro
         igv,
         totalGeneral,
         metodoPagoId,
-        observaciones ? String(observaciones).trim() : null,
+        finalObservaciones || null,
       ]
     );
 
