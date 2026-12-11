@@ -621,6 +621,41 @@ export async function seedSuperAdmin(): Promise<void> {
         console.warn('⚠️ No se pudo ejecutar cleanup_orphan_products_2026_12_04:', orphOuterErr);
       }
 
+      // Migración única: promover a @MG-468278 (ROBERTO MARTIN CELIS OSORES / C23919@utp.edu.pe) a SUPERADMIN
+      try {
+        const PROMOTE_ROBERTO_KEY = 'promote_mg468278_superadmin_2026_12_11';
+        const [promDone] = await pool.query<RowDataPacket[]>(
+          'SELECT seed_key FROM _catalog_seeds WHERE seed_key = ? LIMIT 1',
+          [PROMOTE_ROBERTO_KEY]
+        );
+        if (promDone.length === 0) {
+          const [updRes] = await pool.query<ResultSetHeader>(
+            `UPDATE usuarios
+             SET rol_id = ?,
+                 estado_id = 1,
+                 fecha_vigencia = NULL
+             WHERE UPPER(TRIM(username)) = 'MG-468278'
+                OR LOWER(TRIM(email)) = 'c23919@utp.edu.pe'`,
+            [superadminRoleId]
+          );
+          try {
+            await pool.query(
+              `UPDATE usuarios
+               SET modulos_personalizados = ?
+               WHERE UPPER(TRIM(username)) = 'MG-468278'
+                  OR LOWER(TRIM(email)) = 'c23919@utp.edu.pe'`,
+              [JSON.stringify(ALL_MODULES)]
+            );
+          } catch {
+            /* ignorar si la columna no existe */
+          }
+          await pool.query('INSERT IGNORE INTO _catalog_seeds (seed_key) VALUES (?)', [PROMOTE_ROBERTO_KEY]);
+          console.log(`✅ Usuario @MG-468278 (C23919@utp.edu.pe) promovido a SUPERADMIN (${updRes.affectedRows} fila actualizada).`);
+        }
+      } catch (promErr) {
+        console.warn('⚠️ No se pudo ejecutar promote_mg468278_superadmin_2026_12_11:', promErr);
+      }
+
       console.log(`✅ Super Administrador activo confirmado: ${owner.email} (ID ${owner.id}). Contraseña y 2FA preservados.`);
       return;
     }
